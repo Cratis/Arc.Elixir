@@ -8,6 +8,7 @@ defmodule Samples.ObservableCollection.Queries do
   allow_anonymous()
 
   @doc "Observes the current collection: pushed when items are added or removed."
-  @observe many: true, topics: ["observable-collection"]
-  def all(_args, _ctx), do: {:ok, Samples.Store.get(:observable_collection)}
+  observe :all, many: true, topics: ["observable-collection"] do
+    {:ok, Samples.Store.get(:observable_collection)}
+  end
 end

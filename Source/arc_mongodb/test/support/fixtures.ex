@@ -32,11 +32,13 @@ defmodule MongoFixtures.Books.Listing.Books do
 
   alias MongoFixtures.Books.Book
 
-  @query many: true
-  def all_books(_args, ctx), do: {:ok, Cratis.Arc.MongoDB.page({ctx, Book}, %{})}
+  query :all_books, many: true do
+    {:ok, Cratis.Arc.MongoDB.page({ctx, Book}, %{})}
+  end
 
-  @observe many: true, watch: [Cratis.Arc.MongoDB.watch(Book)]
-  def live_books(_args, ctx), do: {:ok, Cratis.Arc.MongoDB.all({ctx, Book}, sort: [title: :asc])}
+  observe :live_books, many: true, watch: [Cratis.Arc.MongoDB.watch(Book)] do
+    {:ok, Cratis.Arc.MongoDB.all({ctx, Book}, sort: [title: :asc])}
+  end
 end
 
 defmodule MongoFixtures.App do

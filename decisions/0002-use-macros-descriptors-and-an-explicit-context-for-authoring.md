@@ -16,6 +16,8 @@ applies-to:
 <!-- Licensed under the MIT license. See LICENSE file in the project root for full license information. -->
 
 > Amended by [0008](0008-ship-one-chronicle-only-package-with-opt-in-proxies.md): handler results are `{:append, …}`, `{:ok, response}` or `{:error, results}`.
+>
+> Amended by [0012](0012-declare-queries-with-blocks-and-follow-chronicle-5-declarations.md): queries are `query` and `observe` blocks.
 
 ## Context
 

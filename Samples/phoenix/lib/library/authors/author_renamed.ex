@@ -6,5 +6,7 @@ defmodule Library.Authors.AuthorRenamed do
 
   use Cratis.Chronicle.Events.EventType, id: "library-author-renamed"
 
-  defstruct name: ""
+  schema do
+    field :name, :string
+  end
 end

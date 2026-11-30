@@ -8,6 +8,7 @@ defmodule Samples.ChangeStream.Queries do
   allow_anonymous()
 
   @doc "Observes the full collection, pushing every change to subscribers."
-  @observe many: true, topics: ["change-stream"]
-  def all(_args, _ctx), do: {:ok, Samples.Store.get(:change_stream)}
+  observe :all, many: true, topics: ["change-stream"] do
+    {:ok, Samples.Store.get(:change_stream)}
+  end
 end

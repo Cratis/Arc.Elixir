@@ -5,7 +5,7 @@ defmodule Cratis.Arc.Watch do
   @moduledoc """
   A source of change notifications for observable queries.
 
-  `@observe watch: [...]` accepts Chronicle read model modules, and `{module, target}` pairs where
+  `observe :name, watch: [...]` accepts Chronicle read model modules, and `{module, target}` pairs where
   `module` implements this behaviour. Persistence packages use it to re-run a query when their
   data changes, for example `ArcMongo.watch/1` over a MongoDB change stream.
 

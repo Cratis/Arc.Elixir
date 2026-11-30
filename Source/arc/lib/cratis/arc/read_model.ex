@@ -5,25 +5,32 @@ defmodule Cratis.Arc.ReadModel do
   @moduledoc """
   A read model container: the module that declares queries over one model type.
 
-  The `model` is any struct, typically a Chronicle read model. Arc infers the TypeScript shape
-  from its fields, so the model stays a plain Chronicle read model.
+  The `model` is any struct, typically a Chronicle read model. Arc reads the TypeScript shape from
+  its `schema` (or infers it from the struct defaults of a plain struct), so the model stays a plain
+  Chronicle read model.
 
       defmodule MyApp.Authors.Listing.Authors do
         @moduledoc "Queries over authors."
         use Cratis.Arc.ReadModel, model: MyApp.Authors.Author
 
-        @query many: true
-        def all_authors(_args, _ctx), do: Cratis.Chronicle.all(MyApp.Authors.Author)
+        @doc "All authors."
+        query :all_authors do
+          Cratis.Chronicle.all(MyApp.Authors.Author, ctx.chronicle)
+        end
 
-        @query params: [id: :uuid], many: false
-        def by_id(%{id: id}, _ctx), do: Cratis.Chronicle.read_model(MyApp.Authors.Author, id)
+        query :by_id, params: [id: :uuid], many: false do
+          Cratis.Chronicle.read_model(MyApp.Authors.Author, id, ctx.chronicle)
+        end
 
-        @observe many: true, watch: [MyApp.Authors.Author]
-        def live_authors(_args, _ctx), do: Cratis.Chronicle.all(MyApp.Authors.Author)
+        observe :live_authors, watch: [MyApp.Authors.Author] do
+          Cratis.Chronicle.all(MyApp.Authors.Author, ctx.chronicle)
+        end
       end
 
-  Each annotated function takes `(args, ctx)` where `args` is a map of the declared, converted
-  parameters, and returns `{:ok, value}` or `{:error, results}`.
+  `query/3` and `observe/3` define a function `name(args, ctx)`. In the block, `ctx` is the
+  `Cratis.Arc.Context`, `args` the map of declared, converted parameters, and each declared
+  parameter is also bound by its name, the way `conn` is in a `Plug.Router` route. The block
+  returns `{:ok, value}`, `{:error, results}` or the value itself.
 
   ## Options of `use Cratis.Arc.ReadModel`
 
@@ -33,10 +40,8 @@ defmodule Cratis.Arc.ReadModel do
       application declares them (a model read from the event log, say); the event model draws them
       as what the view consumes
     * `:model` - (required) the struct the queries return
-    * `:types` - overrides for inferred field types in the generated proxy, for example
-      `types: [id: :uuid]`. Arc infers a type from each struct default; a `nil` or `""` default is a string.
 
-  ## `@query` / `@observe` options
+  ## `query` / `observe` options
 
     * `:params` - keyword list of `name: type`, or `name: {type, optional: true}`
     * `:many` - the query returns a list (default `true`); Arc applies `page`, `pageSize`,
@@ -44,7 +49,7 @@ defmodule Cratis.Arc.ReadModel do
     * `:authorize` / `:allow_anonymous` - override the module-level declaration
     * `:http_method` - `:get` or `:query` to prefer one in the generated client
 
-  `@observe` additionally takes:
+  `observe` additionally takes:
 
     * `:watch` - Chronicle read model modules; the query re-runs when any of them changes
     * `:topics` - `Cratis.Arc.Notifier` topics that re-run the query when notified
@@ -53,8 +58,17 @@ defmodule Cratis.Arc.ReadModel do
   @doc false
   defmacro __using__(opts) do
     model = Keyword.fetch!(opts, :model)
-    types = Keyword.get(opts, :types, [])
     id = Keyword.get(opts, :id)
+
+    if Keyword.has_key?(opts, :types) do
+      raise CompileError,
+        file: __CALLER__.file,
+        line: __CALLER__.line,
+        description:
+          "#{inspect(__CALLER__.module)}: the types: option was removed in Arc 2.0. The proxy " <>
+            "reads field types from the model's Chronicle schema"
+    end
+
     consumes = Keyword.get(opts, :consumes, [])
 
     unless is_nil(id) or (is_binary(id) and id =~ ~r/\A[a-z0-9]+(-[a-z0-9]+)*\z/) do
@@ -63,15 +77,23 @@ defmodule Cratis.Arc.ReadModel do
     end
 
     quote do
-      import Cratis.Arc.ReadModel, only: [authorize: 1, allow_anonymous: 0, available: 1]
+      import Cratis.Arc.ReadModel,
+        only: [
+          authorize: 1,
+          allow_anonymous: 0,
+          available: 1,
+          query: 2,
+          query: 3,
+          observe: 2,
+          observe: 3
+        ]
+
       Module.register_attribute(__MODULE__, :arc_available, accumulate: true)
       Module.register_attribute(__MODULE__, :arc_queries, accumulate: true)
-      Module.register_attribute(__MODULE__, :query, [])
-      Module.register_attribute(__MODULE__, :observe, [])
+      Module.register_attribute(__MODULE__, :arc_pending_query, [])
       @arc_model unquote(model)
       @arc_read_model_id unquote(id)
       @arc_consumes unquote(consumes)
-      @arc_model_types unquote(types)
       @arc_authorization nil
       @on_definition {Cratis.Arc.ReadModel, :on_definition}
       @before_compile Cratis.Arc.ReadModel
@@ -85,7 +107,7 @@ defmodule Cratis.Arc.ReadModel do
 
   @doc """
   Declares when every query of the module is available: `available for: "Plus"`. A single query
-  declares its own with the `:available` option of `@query` and `@observe`. See `Cratis.Arc.Availability`.
+  declares its own with the `:available` option of `query` and `observe`. See `Cratis.Arc.Availability`.
   """
   defmacro available(lines) do
     quote do: @arc_available(unquote(lines))
@@ -96,19 +118,64 @@ defmodule Cratis.Arc.ReadModel do
     quote do: @arc_authorization(allow_anonymous: true)
   end
 
+  @doc """
+  Declares a query `name`. See the module documentation for the options and what the block can
+  use.
+  """
+  defmacro query(name, opts \\ [], do: block), do: define(name, opts, false, block)
+
+  @doc """
+  Declares an observable query `name`: it re-runs when a watched read model or topic changes.
+  Takes the options of `query/3` plus `:watch` and `:topics`.
+  """
+  defmacro observe(name, opts \\ [], do: block), do: define(name, opts, true, block)
+
+  defp define(name, opts, observable?, block) do
+    params =
+      opts
+      |> Keyword.get(:params, [])
+      |> Enum.map(fn {param, _type} -> param end)
+
+    bindings =
+      for param <- params do
+        quote do
+          var!(unquote(Macro.var(param, nil))) = Map.get(var!(args), unquote(param))
+          _ = var!(unquote(Macro.var(param, nil)))
+        end
+      end
+
+    quote do
+      @arc_pending_query {unquote(opts), unquote(observable?)}
+      def unquote(name)(args, ctx) do
+        var!(args) = args
+        var!(ctx) = ctx
+        _ = var!(args)
+        _ = var!(ctx)
+        unquote_splicing(bindings)
+        unquote(block)
+      end
+    end
+  end
+
   @doc false
   def on_definition(env, kind, name, args, _guards, _body) when kind in [:def] do
-    query = Module.get_attribute(env.module, :query)
-    observe = Module.get_attribute(env.module, :observe)
-
-    cond do
-      query != nil -> record(env, name, args, query, false)
-      observe != nil -> record(env, name, args, observe, true)
-      true -> :ok
+    for removed <- [:query, :observe], Module.get_attribute(env.module, removed) != nil do
+      raise CompileError,
+        file: env.file,
+        line: env.line,
+        description:
+          "#{inspect(env.module)}: @#{removed} was removed in Arc 2.0. Declare the query with " <>
+            "#{removed} #{inspect(name)}, params: [...] do ... end"
     end
 
-    Module.delete_attribute(env.module, :query)
-    Module.delete_attribute(env.module, :observe)
+    case Module.get_attribute(env.module, :arc_pending_query) do
+      {opts, observable?} ->
+        record(env, name, args, opts, observable?)
+        Module.delete_attribute(env.module, :arc_pending_query)
+
+      nil ->
+        :ok
+    end
   end
 
   def on_definition(_env, _kind, _name, _args, _guards, _body), do: :ok
@@ -159,7 +226,6 @@ defmodule Cratis.Arc.ReadModel do
       doc: doc,
       model: model,
       consumes: Module.get_attribute(env.module, :arc_consumes) |> List.wrap(),
-      model_types: Module.get_attribute(env.module, :arc_model_types),
       queries: queries,
       availability:
         env.module

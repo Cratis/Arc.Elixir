@@ -161,14 +161,18 @@ defmodule Cratis.Arc.ProxyGeneratorTest do
   test "two artifacts that generate the same file are a name collision" do
     defmodule Collide.One do
       use Cratis.Arc.ReadModel, model: ArcFixtures.Authors.Author
-      @query many: true
-      def same(_a, _c), do: {:ok, []}
+
+      query :same, many: true do
+        {:ok, []}
+      end
     end
 
     defmodule Collide.Two do
       use Cratis.Arc.ReadModel, model: ArcFixtures.Authors.Author
-      @query many: true
-      def same(_a, _c), do: {:ok, []}
+
+      query :same, many: true do
+        {:ok, []}
+      end
     end
 
     defmodule CollideApp do

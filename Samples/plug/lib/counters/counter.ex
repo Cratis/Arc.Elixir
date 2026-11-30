@@ -6,7 +6,14 @@ defmodule Counters.Counter do
 
   use Cratis.Chronicle.ReadModels.ReadModel
 
-  defstruct id: "", value: 0
+  schema do
+    field :id, :uuid
+    field :value, :integer
+  end
 
-  from Counters.CounterIncremented, set: [id: :event_source_id], add: [value: :by]
+  @impl true
+  def define(projection) do
+    projection
+    |> from(Counters.CounterIncremented, set: [id: :event_source_id], add: [value: :by])
+  end
 end

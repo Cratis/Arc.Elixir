@@ -171,7 +171,7 @@ defmodule Cratis.Arc.ProxyGenerator.Render do
   defp query_context(d, q, opts) do
     skip = opts.layout
     model_map = TS.map(d.model, skip)
-    model_fields = TS.model_fields(d.model, d.model_types)
+    model_fields = Cratis.Arc.Schema.model_fields(d.model)
     params = Enum.map(q.params, &property(&1, skip))
     rules = rules(q.params)
 

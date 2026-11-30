@@ -147,24 +147,47 @@ defmodule Cratis.Arc.Schema do
   def model_fields(module) do
     Code.ensure_loaded?(module)
 
-    if function_exported?(module, :__arc_schema__, 0) do
-      module.__arc_schema__()
-    else
-      declared = declared_types(module)
+    cond do
+      function_exported?(module, :__arc_schema__, 0) ->
+        module.__arc_schema__()
 
-      module
-      |> struct()
-      |> Map.from_struct()
-      |> Enum.sort_by(fn {name, _} -> Atom.to_string(name) end)
-      |> Enum.map(fn {name, default} ->
-        %Field{
-          name: name,
-          type: Keyword.get(declared, name, infer_type(default)),
-          nullable?: is_nil(default),
-          default: default
-        }
-      end)
+      function_exported?(module, :__chronicle_schema__, 0) ->
+        Enum.map(module.__chronicle_schema__(), fn field ->
+          %Field{
+            name: field.name,
+            type: chronicle_type(field.type),
+            nullable?: is_nil(field.default),
+            default: field.default
+          }
+        end)
+
+      true ->
+        inferred_fields(module)
     end
+  end
+
+  # A Chronicle read model declares its field types with `schema`, so they are read, not guessed.
+  defp chronicle_type(:naive_datetime), do: :datetime
+  defp chronicle_type(:time), do: :string
+  defp chronicle_type({:map, _type}), do: :map
+  defp chronicle_type({:list, type}), do: {:list, chronicle_type(type)}
+  defp chronicle_type(type), do: type
+
+  defp inferred_fields(module) do
+    declared = declared_types(module)
+
+    module
+    |> struct()
+    |> Map.from_struct()
+    |> Enum.sort_by(fn {name, _} -> Atom.to_string(name) end)
+    |> Enum.map(fn {name, default} ->
+      %Field{
+        name: name,
+        type: Keyword.get(declared, name, infer_type(default)),
+        nullable?: is_nil(default),
+        default: default
+      }
+    end)
   end
 
   # A model can declare its own field types (a persistence package does, for the types its

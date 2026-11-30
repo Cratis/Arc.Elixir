@@ -90,15 +90,18 @@ defmodule ArcAvail.Fleet.Plain.Vessels do
   use Cratis.Arc.ReadModel, model: ArcAvail.Vessel
   allow_anonymous()
 
-  @query many: true
-  def all(_args, _ctx), do: {:ok, []}
+  query :all, many: true do
+    {:ok, []}
+  end
 
-  @query many: true,
-         available: [
-           when: Cratis.Arc.Availability.Condition.equal("arguments.vesselId", "allowed")
-         ],
-         params: [vessel_id: {:string, optional: true}]
-  def one(_args, _ctx), do: {:ok, []}
+  query :one,
+    many: true,
+    available: [
+      when: Cratis.Arc.Availability.Condition.equal("arguments.vesselId", "allowed")
+    ],
+    params: [vessel_id: {:string, optional: true}] do
+    {:ok, []}
+  end
 end
 
 defmodule ArcAvail.Vessel do

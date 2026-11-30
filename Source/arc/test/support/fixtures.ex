@@ -7,7 +7,10 @@ end
 
 defmodule ArcFixtures.Authors.AuthorRegistered do
   use Cratis.Chronicle.Events.EventType, id: "author-registered"
-  defstruct name: ""
+
+  schema do
+    field :name, :string
+  end
 end
 
 defmodule ArcFixtures.Authors.Author do
@@ -16,8 +19,6 @@ end
 
 defmodule ArcFixtures.Authors.AuthorReducer do
   use Cratis.Chronicle.Reducers.Reducer, model: ArcFixtures.Authors.Author
-
-  @handles ArcFixtures.Authors.AuthorRegistered
 
   @impl true
   def reduce(
@@ -95,17 +96,21 @@ defmodule ArcFixtures.Authors.Listing.Authors do
   use Cratis.Arc.ReadModel, model: ArcFixtures.Authors.Author
 
   @doc "All authors."
-  @query many: true
-  def all_authors(_args, _ctx), do: {:ok, ArcFixtures.Store.all()}
+  query :all_authors, many: true do
+    {:ok, ArcFixtures.Store.all()}
+  end
 
-  @query params: [id: :uuid], many: false
-  def by_id(%{id: id}, _ctx), do: {:ok, Enum.find(ArcFixtures.Store.all(), &(&1.id == id))}
+  query :by_id, params: [id: :uuid], many: false do
+    {:ok, Enum.find(ArcFixtures.Store.all(), &(&1.id == id))}
+  end
 
-  @query many: true, authorize: [roles: ["admin"]]
-  def secret_authors(_args, _ctx), do: {:ok, []}
+  query :secret_authors, many: true, authorize: [roles: ["admin"]] do
+    {:ok, []}
+  end
 
-  @observe many: true, topics: ["authors"]
-  def live_authors(_args, _ctx), do: {:ok, ArcFixtures.Store.all()}
+  observe :live_authors, many: true, topics: ["authors"] do
+    {:ok, ArcFixtures.Store.all()}
+  end
 end
 
 defmodule ArcFixtures.Store do
@@ -207,8 +212,9 @@ defmodule ArcShapes.Shapes.Drawings do
   use Cratis.Arc.ReadModel, model: ArcShapes.Drawing
   allow_anonymous()
 
-  @query many: true
-  def all_drawings(_args, _ctx), do: {:ok, []}
+  query :all_drawings, many: true do
+    {:ok, []}
+  end
 end
 
 defmodule ArcShapes.App do
