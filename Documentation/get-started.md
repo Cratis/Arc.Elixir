@@ -25,19 +25,29 @@ docker run -d --name chronicle \
 
 ## Install
 
-Add Arc to `deps` in `mix.exs`. It brings `cratis_chronicle` with it.
+Add Arc and the Chronicle client to `deps` in `mix.exs`. Arc 2.0 builds on Chronicle for Elixir 5.0.
 
 ```elixir
 defp deps do
   [
-    {:cratis_arc, "~> 0.1"}
+    {:cratis_arc, "~> 2.0"},
+    {:cratis_chronicle, "~> 5.0"}
   ]
 end
 ```
 
+Add both to `import_deps` in `.formatter.exs`, so `mix format` keeps declarations such as `field :name, :string` free of parentheses:
+
+```elixir
+[
+  import_deps: [:cratis_arc, :cratis_chronicle],
+  inputs: ["{mix,.formatter}.exs", "{config,lib,test}/**/*.{ex,exs}"]
+]
+```
+
 ## Define the events and the read model
 
-Events are Chronicle event types. The read model is a Chronicle projection: Chronicle keeps it current from the events, so Arc never writes it.
+Events are Chronicle event types, with their fields in a `schema` block. The read model is a Chronicle projection: its `schema` declares the fields, `define/1` says which events set them, and Chronicle keeps it current, so Arc never writes it.
 
 ```elixir
 # From: Samples/phoenix/lib/library/authors/author_registered.ex
@@ -46,7 +56,9 @@ defmodule Library.Authors.AuthorRegistered do
 
   use Cratis.Chronicle.Events.EventType, id: "library-author-registered"
 
-  defstruct name: ""
+  schema do
+    field :name, :string
+  end
 
   # A store-level rule: no two authors may share a name. Chronicle enforces it at append time,
   # and Arc reports a violation to the client as a `constraintViolation` validation result.
@@ -61,10 +73,17 @@ defmodule Library.Authors.Author do
 
   use Cratis.Chronicle.ReadModels.ReadModel
 
-  defstruct id: "", name: ""
+  schema do
+    field :id, :uuid
+    field :name, :string
+  end
 
-  from Library.Authors.AuthorRegistered, set: [id: :event_source_id, name: :name]
-  from Library.Authors.AuthorRenamed, set: [name: :name]
+  @impl true
+  def define(projection) do
+    projection
+    |> from(Library.Authors.AuthorRegistered, set: [id: :event_source_id, name: :name])
+    |> from(Library.Authors.AuthorRenamed, set: [name: :name])
+  end
 end
 ```
 
@@ -78,16 +97,22 @@ The command at the top of the [overview](index.md) is the whole write side. Thre
 
 ## Define a query
 
-A read model module holds the queries over one model. A query is a function that takes `(args, ctx)`, annotated with `@query` or `@observe`.
+A read model module holds the queries over one model. Declare each query with a `query` block, or an `observe` block for one that pushes updates.
 
 ```elixir
 # From: Samples/phoenix/lib/library/authors/listing/authors.ex
-      @doc "All authors."
-      @query many: true
-      def all_authors(_args, ctx), do: Cratis.Chronicle.all(Author, ctx.chronicle)
+  @doc "All authors."
+  query :all_authors, many: true do
+    Cratis.Chronicle.all(Author, ctx.chronicle)
+  end
+
+  @doc "One author by id."
+  query :author_by_id, params: [id: :uuid], many: false do
+    Cratis.Chronicle.read_model(Author, id, ctx.chronicle)
+  end
 ```
 
-`ctx.chronicle` carries the options Arc was configured with, for example which Chronicle client to use. Pass it on to Chronicle calls.
+Inside the block, `ctx` is the call's context and each declared parameter, such as `id`, is bound by its name. `ctx.chronicle` carries the options Arc was configured with, for example which Chronicle client to use. Pass it on to Chronicle calls.
 
 ## Start Arc
 

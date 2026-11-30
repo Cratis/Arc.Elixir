@@ -1,39 +1,47 @@
 ---
 title: Queries and read models
-description: Declare queries over a Chronicle read model with @query and @observe, take typed parameters, page and sort lists, and push live results to clients.
+description: Declare queries over a Chronicle read model with query and observe blocks, take typed parameters, page and sort lists, and push live results to clients.
 ---
 
 A query reads. In Arc it is a function on a read model module, with typed parameters, optional paging and sorting, and, if you want it, live updates.
 
 ## A read model module
 
-`use Cratis.Arc.ReadModel, model: …` names the struct the queries return, normally a [Chronicle read model](/chronicle/clients/elixir/). Annotate functions with `@query` or `@observe`. Each takes `(args, ctx)` and returns `{:ok, value}` or `{:error, results}`.
+`use Cratis.Arc.ReadModel, model: …` names the struct the queries return, normally a [Chronicle read model](/chronicle/clients/elixir/). Declare each query with a `query` or `observe` block. The block returns `{:ok, value}`, `{:error, results}` or the value itself.
 
 ```elixir
 # From: Samples/phoenix/lib/library/authors/listing/authors.ex
 defmodule Library.Authors.Listing.Authors do
   @moduledoc "Queries over authors."
 
-  # `types:` tells the proxy generator the id is a UUID; the struct default is only a string.
-  use Cratis.Arc.ReadModel, model: Library.Authors.Author, types: [id: :uuid]
+  use Cratis.Arc.ReadModel, model: Library.Authors.Author
 
   alias Library.Authors.Author
 
   @doc "All authors."
-  @query many: true
-  def all_authors(_args, ctx), do: Cratis.Chronicle.all(Author, ctx.chronicle)
+  query :all_authors, many: true do
+    Cratis.Chronicle.all(Author, ctx.chronicle)
+  end
 
   @doc "One author by id."
-  @query params: [id: :uuid], many: false
-  def author_by_id(%{id: id}, ctx), do: Cratis.Chronicle.read_model(Author, id, ctx.chronicle)
+  query :author_by_id, params: [id: :uuid], many: false do
+    Cratis.Chronicle.read_model(Author, id, ctx.chronicle)
+  end
 
   @doc "All authors, kept current: re-runs whenever Chronicle changes an author."
-  @observe many: true, watch: [Author]
-  def live_authors(_args, ctx), do: Cratis.Chronicle.all(Author, ctx.chronicle)
+  observe :live_authors, many: true, watch: [Author] do
+    Cratis.Chronicle.all(Author, ctx.chronicle)
+  end
 end
 ```
 
-Pass `ctx.chronicle` to Chronicle calls so the query uses the client Arc was configured with.
+Each block defines a function `name(args, ctx)`. Inside the block these are bound, the way `conn` is in a `Plug.Router` route:
+
+- `ctx`, the `Cratis.Arc.Context` of the call
+- `args`, the map of declared parameters, already converted
+- each declared parameter by its own name, such as `id` above
+
+Pass `ctx.chronicle` to Chronicle calls so the query uses the client Arc was configured with. A `@doc` before the block documents the query.
 
 ## Options
 
@@ -43,12 +51,16 @@ Pass `ctx.chronicle` to Chronicle calls so the query uses the client Arc was con
 | `many: bool` | The query returns a list (default `true`) |
 | `authorize:` / `allow_anonymous: true` | Override the module-level `authorize` |
 | `http_method: :get \| :query` | Prefer one method in the generated client |
-| `watch: [Model]` | (`@observe`) re-run when Chronicle changes these read models |
-| `topics: [term]` | (`@observe`) re-run when `Cratis.Arc.Notifier.notify/2` is called with the topic |
+| `route: "/api/…"` | Serve the query at this route instead of the conventional one |
+| `available:` | Gate this query alone; see [Availability](availability.md) |
+| `watch: [Model]` | (`observe`) re-run when Chronicle changes these read models |
+| `topics: [term]` | (`observe`) re-run when `Cratis.Arc.Notifier.notify/2` is called with the topic |
 
-`@doc` becomes the query's summary. `use Cratis.Arc.ReadModel, types: [id: :uuid]` overrides inferred field types for the generated TypeScript: Arc infers a type from each struct default, and `""` or `nil` reads as a string.
+`@doc` becomes the query's summary.
 
-Arguments arrive converted: `%{id: "…"}` has been cast to the declared type, and a missing required argument or a value of the wrong type is rejected as `malformedRequest` before your function runs.
+The generated TypeScript takes its field types from the model. A Chronicle read model declares them in its `schema`, so `field :id, :uuid` reaches the client as a UUID. A plain struct has its types inferred from its defaults: a `DateTime` default reads as a date and time, and `""` or `nil` as a string. A plain struct that needs another type, such as a UUID, can `use Cratis.Chronicle.Schema` and declare its fields in a `schema` block.
+
+Arguments arrive converted: `%{id: "…"}` has been cast to the declared type, and a missing required argument or a value of the wrong type is rejected as `malformedRequest` before the block runs.
 
 ## Paging and sorting
 
@@ -72,7 +84,7 @@ For a large collection, page in the database instead and return a `Cratis.Arc.Pa
 
 ## Observable queries
 
-An `@observe` query is the same function, run again whenever its inputs change, with every result pushed to the client. A client can read it three ways from the same route:
+An `observe` query is the same function, run again whenever its inputs change, with every result pushed to the client. A client can read it three ways from the same route:
 
 - A plain `GET` returns the current result.
 - `Accept: text/event-stream` opens Server-Sent Events, one `data:` message per result.
@@ -115,8 +127,9 @@ A subscription's `transferMode` shapes what it receives: `full` sends a snapshot
 `watch: [Author]` subscribes to Chronicle's change stream for that read model. For anything else, declare topics and notify them:
 
 ```elixir
-@observe many: true, topics: ["authors"]
-def live_authors(_args, _ctx), do: {:ok, MyApp.Authors.list()}
+observe :live_authors, topics: ["authors"] do
+  {:ok, MyApp.Authors.list()}
+end
 
 # somewhere that changes authors
 Cratis.Arc.Notifier.notify(MyApp.Arc, "authors")
