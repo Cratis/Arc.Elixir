@@ -55,7 +55,7 @@ Declared rules (`required`, `min_length`, `max_length`, `email`, `matches` and t
 
 ### Identity
 
-The type named by `use Arc.Identity.Provider, details: …` is generated like any other, and the React app passes it to `useIdentity`:
+The type named by `use Cratis.Arc.Identity.Provider, details: …` is generated like any other, and the React app passes it to `useIdentity`:
 
 ```tsx
 // From: Samples/frontend/src/App.tsx
@@ -77,10 +77,10 @@ The type named by `use Arc.Identity.Provider, details: …` is generated like an
 | `:datetime` | `Date` |
 | `:map` | `object` |
 | `{:list, t}` | `t[]` |
-| `Chronicle.Concept` | the primitive it wraps |
-| a struct or `Arc.Schema` module | a generated class |
+| `Cratis.Chronicle.Concept` | the primitive it wraps |
+| a struct or `Cratis.Arc.Schema` module | a generated class |
 
-A read model's fields come from its struct defaults, and a `nil` or `""` default reads as a string. Override with `use Arc.ReadModel, types: [id: :uuid]`, or declare the model with `Arc.Schema`.
+A read model's fields come from its struct defaults, and a `nil` or `""` default reads as a string. Override with `use Cratis.Arc.ReadModel, types: [id: :uuid]`, or declare the model with `Cratis.Arc.Schema`.
 
 ## Safety
 
@@ -112,7 +112,7 @@ In development, proxy the API and the Arc paths to Phoenix so the browser sees o
 
 ## Limits
 
-Enums, nested lists and derived types are not generated. Header timestamps are omitted on purpose, which keeps output deterministic. See [Limits and gaps](limits-and-gaps.md).
+Enums (`{:enum, [...]}`), nested lists and derived types (`{:one_of, [...]}`) are generated from a read model's declared types. Every command and query proxy carries `static readonly part`, the identity of the part for [availability](availability.md); it needs `@cratis/arc` with `PartIdentity`. Header timestamps are omitted on purpose, which keeps output deterministic. See [Limits and gaps](limits-and-gaps.md).
 
 ## Next steps
 

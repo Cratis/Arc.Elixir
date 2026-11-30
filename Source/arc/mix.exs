@@ -1,7 +1,7 @@
 # Copyright (c) Cratis. All rights reserved.
 # Licensed under the MIT license. See LICENSE file in the project root for full license information.
 
-defmodule Arc.MixProject do
+defmodule Cratis.Arc.MixProject do
   use Mix.Project
 
   @version Path.join(__DIR__, "VERSION")
@@ -19,6 +19,13 @@ defmodule Arc.MixProject do
       # Test fixtures define protocol implementations inside test modules, so protocols must
       # not be consolidated before ExUnit loads `test/**/*_test.exs`.
       consolidate_protocols: Mix.env() != :test,
+      # Specs are `*_test.exs` (the older ones) or any script in a `for_*` folder (the BDD layout, with no
+      # `_test` suffix); `given/` holds shared contexts the specs load themselves.
+      test_load_filters: [
+        &String.ends_with?(&1, "_test.exs"),
+        &(String.contains?(&1, "/for_") and not String.contains?(&1, "/given/"))
+      ],
+      test_ignore_filters: [&String.contains?(&1, "/given/")],
       deps: deps(),
       description:
         "Opinionated CQRS application framework for Phoenix and Plug on Cratis Chronicle, with model-bound commands and queries, validation, authorization, observable queries and opt-in TypeScript proxy generation",
@@ -38,7 +45,7 @@ defmodule Arc.MixProject do
 
   defp deps do
     [
-      {:cratis_chronicle, "~> 3.16"},
+      {:cratis_chronicle, "~> 4.0"},
       {:jason, "~> 1.4"},
       {:plug, "~> 1.16"},
       {:websock, "~> 0.5"},
@@ -46,6 +53,7 @@ defmodule Arc.MixProject do
       {:telemetry, "~> 1.0"},
       {:phoenix, "~> 1.7", optional: true},
       {:phoenix_html, "~> 4.0", optional: true},
+      {:phoenix_pubsub, "~> 2.1", optional: true},
       {:phoenix_live_view, "~> 1.0", optional: true},
       {:bandit, "~> 1.5", only: [:dev, :test]},
       {:lazy_html, ">= 0.1.0", only: :test},
@@ -68,6 +76,7 @@ defmodule Arc.MixProject do
       maintainers: ["Cratis"],
       files: ~w(
         lib
+        priv/event_model
         mix.exs
         README.md
         VERSION
@@ -78,15 +87,32 @@ defmodule Arc.MixProject do
 
   defp docs do
     [
-      main: "Arc",
+      main: "Cratis.Arc",
       extras: ["README.md"],
       groups_for_modules: [
-        Authoring: [Arc.Command, Arc.ReadModel, Arc.Schema, Arc.Validation, Arc.ValidationResult],
-        Runtime: [Arc.Application, Arc.Context, Arc.Principal, Arc.Pipeline, Arc.Notifier],
-        Hosting: [Arc.Plug, Arc.Plug.Hub, Arc.Plug.SinglePage, Arc.Authentication],
-        Phoenix: [Arc.LiveView, Arc.LiveView.Form],
-        "Proxy generation": [Arc.ProxyGenerator],
-        Testing: [Arc.Test]
+        Authoring: [
+          Cratis.Arc.Command,
+          Cratis.Arc.ReadModel,
+          Cratis.Arc.Schema,
+          Cratis.Arc.Validation,
+          Cratis.Arc.ValidationResult
+        ],
+        Runtime: [
+          Cratis.Arc.Application,
+          Cratis.Arc.Context,
+          Cratis.Arc.Principal,
+          Cratis.Arc.Pipeline,
+          Cratis.Arc.Notifier
+        ],
+        Hosting: [
+          Cratis.Arc.Plug,
+          Cratis.Arc.Plug.Hub,
+          Cratis.Arc.Plug.SinglePage,
+          Cratis.Arc.Authentication
+        ],
+        Phoenix: [Cratis.Arc.LiveView, Cratis.Arc.LiveView.Form],
+        "Proxy generation": [Cratis.Arc.ProxyGenerator],
+        Testing: [Cratis.Arc.Test]
       ]
     ]
   end

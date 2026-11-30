@@ -44,7 +44,7 @@ Events are Chronicle event types. The read model is a Chronicle projection: Chro
 defmodule Library.Authors.AuthorRegistered do
   @moduledoc "An author was registered."
 
-  use Chronicle.Events.EventType, id: "library-author-registered"
+  use Cratis.Chronicle.Events.EventType, id: "library-author-registered"
 
   defstruct name: ""
 
@@ -59,7 +59,7 @@ end
 defmodule Library.Authors.Author do
   @moduledoc "An author as the application shows it. Chronicle keeps it current from the events."
 
-  use Chronicle.ReadModels.ReadModel
+  use Cratis.Chronicle.ReadModels.ReadModel
 
   defstruct id: "", name: ""
 
@@ -74,7 +74,7 @@ The command at the top of the [overview](index.md) is the whole write side. Thre
 
 - `schema` declares the request. The `key: true` field is the event source: whatever `handle/2` appends goes to that id.
 - Declarative options (`required`, `min_length`, `max_length`) are validated by the server and, with proxies, by the browser.
-- `handle/2` returns `{:append, event}`. It does not call `Chronicle.append` itself.
+- `handle/2` returns `{:append, event}`. It does not call `Cratis.Chronicle.append` itself.
 
 ## Define a query
 
@@ -84,7 +84,7 @@ A read model module holds the queries over one model. A query is a function that
 # From: Samples/phoenix/lib/library/authors/listing/authors.ex
       @doc "All authors."
       @query many: true
-      def all_authors(_args, ctx), do: Chronicle.all(Author, ctx.chronicle)
+      def all_authors(_args, ctx), do: Cratis.Chronicle.all(Author, ctx.chronicle)
 ```
 
 `ctx.chronicle` carries the options Arc was configured with, for example which Chronicle client to use. Pass it on to Chronicle calls.
@@ -98,7 +98,7 @@ Define the application module and add it to the supervision tree after the Chron
     defmodule Library.Arc do
       @moduledoc "The Arc application: discovers the commands and read models under `Library`."
 
-      use Arc.Application, otp_app: :library
+      use Cratis.Arc.Application, otp_app: :library
     end
 ```
 
@@ -106,10 +106,10 @@ Arc scans `:library` for modules that declare commands or read models. There is 
 
 ## Serve it
 
-Add `Arc.Plug` to the endpoint, before the router. Requests that are not Arc routes pass through.
+Add `Cratis.Arc.Plug` to the endpoint, before the router. Requests that are not Arc routes pass through.
 
 ```elixir
-      plug Arc.Plug, application: Library.Arc
+      plug Cratis.Arc.Plug, application: Library.Arc
 ```
 
 Now run the app and post a command. Routes come from module names: with `segments_to_skip: 1`, `Library.Authors.Registration.RegisterAuthor` is `POST /api/authors/registration/register-author`.
@@ -158,7 +158,7 @@ LiveView calls the same modules in process. The page keeps the list current and 
 
 ## Test it
 
-`Arc.Test` runs the real pipeline against Chronicle's in-memory kernel, so you test behavior without a running kernel.
+`Cratis.Arc.Test` runs the real pipeline against Chronicle's in-memory kernel, so you test behavior without a running kernel.
 
 ```elixir
 # From: Samples/phoenix/test/library/authors_test.exs
@@ -174,7 +174,7 @@ LiveView calls the same modules in process. The page keeps the list current and 
 
 ## Recap
 
-You declared a command and a query as modules, started `Library.Arc`, mounted `Arc.Plug`, and got an HTTP API, a LiveView page and tests from the same declarations. Nothing between the request and the event store is hand-written.
+You declared a command and a query as modules, started `Library.Arc`, mounted `Cratis.Arc.Plug`, and got an HTTP API, a LiveView page and tests from the same declarations. Nothing between the request and the event store is hand-written.
 
 ## Next steps
 
