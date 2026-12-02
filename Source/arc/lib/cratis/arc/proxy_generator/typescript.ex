@@ -165,17 +165,4 @@ defmodule Cratis.Arc.ProxyGenerator.TypeScript do
     do: "(#{type})" <> String.duplicate("[]", n)
 
   def ts_type(%__MODULE__{type: type, dimensions: n}), do: type <> String.duplicate("[]", n)
-
-  @doc "Applies a model's `types:` overrides to its fields."
-  @spec model_fields(module(), keyword() | nil) :: [Schema.Field.t()]
-  def model_fields(module, overrides) do
-    fields = Schema.model_fields(module)
-
-    Enum.map(fields, fn field ->
-      case Keyword.fetch(overrides || [], field.name) do
-        {:ok, type} -> %{field | type: type}
-        :error -> field
-      end
-    end)
-  end
 end

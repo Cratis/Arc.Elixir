@@ -5,21 +5,21 @@ defmodule Samples.MongoWatcher.Notes.Queries do
   @moduledoc "Queries over the watcher notes."
 
   use Cratis.Arc.ReadModel,
-    model: Samples.MongoWatcher.WatcherNote,
-    types: [id: :uuid, created_at: :datetime]
+    model: Samples.MongoWatcher.WatcherNote
 
   allow_anonymous()
 
   alias Samples.MongoWatcher.{WatcherItem, WatcherNote}
 
   @doc "Observes all notes. Re-runs when the notes or the items change."
-  @observe many: true,
-           watch: [Cratis.Arc.MongoDB.watch(WatcherNote), Cratis.Arc.MongoDB.watch(WatcherItem)]
-  def watch_all(_args, ctx),
-    do: {:ok, Cratis.Arc.MongoDB.all({ctx, WatcherNote}, sort: [created_at: :asc])}
+  observe :watch_all,
+    many: true,
+    watch: [Cratis.Arc.MongoDB.watch(WatcherNote), Cratis.Arc.MongoDB.watch(WatcherItem)] do
+    {:ok, Cratis.Arc.MongoDB.all({ctx, WatcherNote}, sort: [created_at: :asc])}
+  end
 
   @doc "Observes all notes, re-running only when a note changes."
-  @observe many: true, watch: [Cratis.Arc.MongoDB.watch(WatcherNote)]
-  def observe_all(_args, ctx),
-    do: {:ok, Cratis.Arc.MongoDB.all({ctx, WatcherNote}, sort: [created_at: :asc])}
+  observe :observe_all, many: true, watch: [Cratis.Arc.MongoDB.watch(WatcherNote)] do
+    {:ok, Cratis.Arc.MongoDB.all({ctx, WatcherNote}, sort: [created_at: :asc])}
+  end
 end

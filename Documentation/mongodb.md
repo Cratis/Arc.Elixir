@@ -53,7 +53,7 @@ A document is a struct. `use Cratis.Arc.MongoDB.Document` says more than the str
   defstruct id: "", name: "", created_at: ~U[1970-01-01 00:00:00Z]
 ```
 
-Without `types:`, a field is stored as its value is: `types:` is for what the struct's defaults cannot say, such as a UUID or a date.
+Without `types:`, a field is stored as its value is: `types:` is for what the struct's defaults cannot say, such as a UUID or a date. The generated TypeScript reads the same declared types, so a document used as the `model:` of a read model needs nothing more.
 
 | Type | Stored as |
 | --- | --- |
@@ -90,8 +90,9 @@ In a filter, atom keys are fields of the struct, translated to their stored name
 
 ```elixir
 # From: Samples/showcase/lib/samples/mongo_watcher/items/queries.ex
-  @query many: true
-  def paged(_args, ctx), do: {:ok, Cratis.Arc.MongoDB.page({ctx, WatcherItem}, %{})}
+  query :paged, many: true do
+    {:ok, Cratis.Arc.MongoDB.page({ctx, WatcherItem}, %{})}
+  end
 ```
 
 ## Tenancy
@@ -129,10 +130,11 @@ A module implements `Cratis.Arc.MongoDB.ConnectionResolver` and answers `{:ok, %
 
 ```elixir
 # From: Samples/showcase/lib/samples/mongo_watcher/notes/queries.ex
-  @observe many: true,
-           watch: [Cratis.Arc.MongoDB.watch(WatcherNote), Cratis.Arc.MongoDB.watch(WatcherItem)]
-  def watch_all(_args, ctx),
-    do: {:ok, Cratis.Arc.MongoDB.all({ctx, WatcherNote}, sort: [created_at: :asc])}
+  observe :watch_all,
+    many: true,
+    watch: [Cratis.Arc.MongoDB.watch(WatcherNote), Cratis.Arc.MongoDB.watch(WatcherItem)] do
+    {:ok, Cratis.Arc.MongoDB.all({ctx, WatcherNote}, sort: [created_at: :asc])}
+  end
 ```
 
 This query watches both the notes and the items, so it re-runs when either changes. Watch only the notes, as `observe_all` in the same module does, to re-run on notes alone.

@@ -39,11 +39,13 @@ defmodule Cratis.Arc.Analyzer.CompilerTest do
   defmodule Fx.Authors.Listing do
     use Cratis.Arc.ReadModel, model: Fx.Authors.Rename
 
-    @query many: true
-    def all(_args, _ctx), do: {:ok, []}
+    query :all, many: true do
+      {:ok, []}
+    end
 
-    @observe many: true
-    def live(_args, _ctx), do: {:ok, []}
+    observe :live, many: true do
+      {:ok, []}
+    end
   end
   """
 

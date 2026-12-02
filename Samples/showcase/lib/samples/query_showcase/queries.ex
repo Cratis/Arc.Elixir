@@ -7,32 +7,30 @@ defmodule Samples.QueryShowcase.Queries do
   """
 
   use Cratis.Arc.ReadModel,
-    model: Samples.QueryShowcase.ShowcaseItem,
-    types: [updated_at: :datetime]
+    model: Samples.QueryShowcase.ShowcaseItem
 
   allow_anonymous()
 
   alias Samples.{QueryShowcase.ShowcaseItem, Store}
 
   @doc "Observable, one item: streams the latest showcase item."
-  @observe many: false, topics: ["showcase"]
-  def latest(_args, _ctx) do
+  observe :latest, many: false, topics: ["showcase"] do
     tick = Store.get(:showcase)
     {:ok, %ShowcaseItem{id: max(tick, 1), name: label(tick), updated_at: DateTime.utc_now()}}
   end
 
   @doc "Observable, a collection: streams the full list. Shared by subscribers through the query cache."
-  @observe many: true, topics: ["showcase"]
-  def all(_args, _ctx), do: {:ok, items(Store.get(:showcase))}
+  observe :all, many: true, topics: ["showcase"] do
+    {:ok, items(Store.get(:showcase))}
+  end
 
   @doc "Regular, one item by identifier."
-  @query params: [id: :integer], many: false
-  def by_id(%{id: id}, _ctx),
-    do: {:ok, %ShowcaseItem{id: id, name: "Item ##{id}", updated_at: DateTime.utc_now()}}
+  query :by_id, params: [id: :integer], many: false do
+    {:ok, %ShowcaseItem{id: id, name: "Item ##{id}", updated_at: DateTime.utc_now()}}
+  end
 
   @doc "Regular, a fixed collection."
-  @query many: true
-  def get_all(_args, _ctx) do
+  query :get_all, many: true do
     {:ok,
      for id <- 1..5 do
        %ShowcaseItem{id: id, name: "Static Item ##{id}", updated_at: DateTime.utc_now()}

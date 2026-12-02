@@ -12,7 +12,7 @@ defmodule Cratis.Arc.Authorization do
       authorize policy: :can_publish  # a named `Cratis.Arc.Policy`
       allow_anonymous()
 
-  With no declaration an artifact is open. A query declaration (`@query authorize: [...]`)
+  With no declaration an artifact is open. A query declaration (`query :name, authorize: [...] do ... end`)
   replaces the module-level declaration for that query.
   """
 

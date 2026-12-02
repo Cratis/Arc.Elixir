@@ -14,12 +14,14 @@ defmodule Samples.AuthenticationQueries.Queries do
   alias Samples.AuthenticationQueries.AuthenticationQueryItem
 
   @doc "The stream for login and pre-auth screens: open to everyone."
-  @observe many: false, topics: ["authentication"], allow_anonymous: true
-  def anonymous(_args, _ctx), do: {:ok, message("Anonymous stream")}
+  observe :anonymous, many: false, topics: ["authentication"], allow_anonymous: true do
+    {:ok, message("Anonymous stream")}
+  end
 
   @doc "The stream that requires authentication."
-  @observe many: false, topics: ["authentication"]
-  def authenticated(_args, _ctx), do: {:ok, message("Authenticated stream")}
+  observe :authenticated, many: false, topics: ["authentication"] do
+    {:ok, message("Authenticated stream")}
+  end
 
   defp message(kind) do
     {:ok, time} = Time.from_erl(:calendar.universal_time() |> elem(1))

@@ -122,13 +122,11 @@ defmodule Cratis.Arc.ProxyGenerator do
           t <- [d.model | Enum.map(q.params, & &1.type)],
           do: t
 
-    overrides = Map.new(state.read_models, fn d -> {d.model, d.model_types} end)
-
     (command_types ++ query_types ++ identity_types(state))
     |> TypeScript.reachable_types()
     |> Enum.map(fn module ->
       {_ns, name} = Naming.module_parts(module)
-      fields = TypeScript.model_fields(module, Map.get(overrides, module))
+      fields = Cratis.Arc.Schema.model_fields(module)
 
       %Artifact{
         path: path(module, name, opts),

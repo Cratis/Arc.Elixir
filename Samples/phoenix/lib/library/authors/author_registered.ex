@@ -6,7 +6,9 @@ defmodule Library.Authors.AuthorRegistered do
 
   use Cratis.Chronicle.Events.EventType, id: "library-author-registered"
 
-  defstruct name: ""
+  schema do
+    field :name, :string
+  end
 
   # A store-level rule: no two authors may share a name. Chronicle enforces it at append time,
   # and Arc reports a violation to the client as a `constraintViolation` validation result.

@@ -42,5 +42,7 @@
   href: samples.md
 - name: Limits and gaps
   href: limits-and-gaps.md
+- name: Upgrading
+  href: upgrading.md
 - name: Contributing
   href: contributing/toc.yml

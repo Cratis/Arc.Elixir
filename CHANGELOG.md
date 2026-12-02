@@ -4,6 +4,7 @@
 
 ### Added
 
+- **`mix arc.upgrade`.** Rewrites an Arc 1.x application for 2.0 without compiling it: it applies Chronicle's 5.0 rewrite (`mix chronicle.upgrade`, which pins every stored id), turns `@query` and `@observe` functions into blocks, removes `types:` from `use Cratis.Arc.ReadModel` and prints a notice for each change it leaves to you. `--dry-run` lists the changes without writing; the task exits with `1` while there are notices. See [Upgrading](Documentation/upgrading.md).
 - **Given contexts for scenarios.** `Cratis.Arc.Test.Given` modules hold the facts several specs start from; `use Cratis.Arc.Test.CommandScenario ... given: [Context]` applies them before the spec's `setup_all`, `given/2` applies one in a pipeline, and `setup: {module, function}` prepares fakes before the contexts run. See [Reusable given contexts](Documentation/testing.md#reusable-given-contexts).
 - **Scenarios and `Should` for specs.** `Cratis.Arc.Test.CommandScenario` and `Cratis.Arc.Test.QueryScenario` state a behavior in the shape of a Specification (given, because, `should_*`), run the real pipeline against Chronicle's in-memory kernel and start the kernel once per spec module or once per test. `Cratis.Arc.Test.Should` is the counterpart of the `Should` extensions of Cratis.Specifications (`should_equal`, `should_contain_only`, `should_match`, ...). Specs can live in `for_*`/`when_*` folders with no `_test` suffix. See [Testing](Documentation/testing.md).
 
@@ -18,6 +19,9 @@
 
 ### Changed
 
+- **Breaking: queries are blocks.** `query :name, opts do ... end` and `observe :name, opts do ... end` replace the `@query` and `@observe` attributes on a `def name(args, ctx)`. The options are unchanged; the block binds `ctx`, `args` and each declared parameter by its name. `@query` and `@observe` now fail compilation. See [Queries and read models](Documentation/queries.md).
+- **Breaking: the proxy reads field types from the model's Chronicle schema.** The `types:` option of `use Cratis.Arc.ReadModel` is removed and fails compilation. Field types come from the model's `schema`, from a MongoDB document's own `types:`, or from the defaults of a plain struct.
+- **Breaking: Arc requires Chronicle for Elixir 5.0** (`{:cratis_chronicle, "~> 5.0"}`): event types and read models declare a `schema`, reducers and reactors handle the events their clauses match, and projections are `define/1` pipelines.
 - A reaction invokes every command of its slice in the Screenplay source, not only the first.
 - The event model builder no longer rescues errors to find a reactor id or the defaults of an event: it checks that the module defines the function or struct first, so a real failure is no longer swallowed.
 - Availability checks match the shape they need (`%{parts: parts}`) instead of testing for `nil`.
@@ -31,12 +35,12 @@
 - **The event model is validated.** A state change needs a command and the events it appends, a view a read model and the events it consumes (a view over a model another slice builds consumes that reducer's events; `consumes:` on `use Cratis.Arc.ReadModel` names the events of a model read some other way), an automation the event it reacts to and one it records, every consumed event must be produced by a slice, and a fact must come before what uses it. The `arc_event_model` compiler reports each problem as a warning, or as an error with `event_model_strict: true` in the project's `arc:` options.
 - **Names come from ids.** The structure and the event model name a command, event type, reactor and read model by its declared id (`use Cratis.Arc.Command, id: "register-author"`, an event type's `id:`, a reactor's `id:`) shown as `RegisterAuthor`, so renaming a module never renames the model. `use Cratis.Arc.ReadModel` takes an optional `id:` too. Choose the style with `display_names:` on the Arc application: `:pascal_case` (default), `:kebab_case`, `:as_declared` or a function of the id.
 - **The event model connects slices.** A state view draws the events it consumes as events pointing at their source, an automation starts from the first event it handles, and ids of slice-level items no longer depend on the document, so the board links an event to the slice that owns it.
-- **Arc requires Chronicle for Elixir 4.0**, where every module is under `Cratis.Chronicle`. `Chronicle.Events.EventType` is now `Cratis.Chronicle.Events.EventType`, `Chronicle.all/2` is `Cratis.Chronicle.all/2`, and so on. The analyzer rule `ARCE0004` follows the new names.
+- **Arc uses the `Cratis.Chronicle` module names** that Chronicle for Elixir moved to in 4.0. `Chronicle.Events.EventType` is now `Cratis.Chronicle.Events.EventType`, `Chronicle.all/2` is `Cratis.Chronicle.all/2`, and so on. The analyzer rule `ARCE0004` follows the new names.
 - **Every Arc module is under `Cratis.Arc`.** `Arc.Command` is now `Cratis.Arc.Command`, `Arc.ReadModel` is `Cratis.Arc.ReadModel`, `Arc.Test` is `Cratis.Arc.Test`, `Arc.MongoDB` is `Cratis.Arc.MongoDB`, and so on, including `Arc.execute/3`, `Arc.query/5` and `Arc.context/2`. Source files follow, under `lib/cratis/arc`.
 - **A command declares its name as an option, like Chronicle.** `use Cratis.Arc.Command, id: "register-author"` replaces the `command "register-author"` declaration, in line with `use Cratis.Chronicle.Events.EventType, id: "..."`.
 
 ### Upgrading
 
-- **Move to Chronicle for Elixir 4.0.** Require `{:cratis_chronicle, "~> 4.0"}` and replace `Chronicle.` with `Cratis.Chronicle.` in your code; see the upgrade page of Chronicle for Elixir.
+- **Move to Arc 2.0 and Chronicle for Elixir 5.0.** Require `{:cratis_arc, "~> 2.0"}` and `{:cratis_chronicle, "~> 5.0"}`, run `mix deps.get` and `mix arc.upgrade`, add `:cratis_arc` and `:cratis_chronicle` to `import_deps`, act on the notices and compile. See [Upgrading](Documentation/upgrading.md).
 - **Rename the modules and the command declaration.** Replace `Arc.` with `Cratis.Arc.` in `use`, `alias` and calls, and move `command "name"` into `use Cratis.Arc.Command, id: "name"`. Mix tasks, the `:arc_*` compilers, `config :cratis_arc` and the `arc:` project option keep their names.
 - **New rules can produce new warnings.** Every release that adds a rule can make an existing build report findings it did not before, and `--warnings-as-errors` then fails it. Rules that find a likely bug (`ARCE0002`, `ARCE0005`) default to `:error`. Set a rule to `:warning` or `:off` under `config :cratis_arc, :analyzer, rules: [...]` while you fix the findings.

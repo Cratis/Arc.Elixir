@@ -5,8 +5,8 @@ defmodule Cratis.Arc.Notifier do
   @moduledoc """
   Tells observable queries to run again.
 
-  Queries declared with `@observe watch: [Model]` re-run when Chronicle reports a change to
-  that read model. For anything else, declare `@observe topics: ["authors"]` and call
+  Queries declared with `observe :name, watch: [Model]` re-run when Chronicle reports a change to
+  that read model. For anything else, declare `observe :name, topics: ["authors"]` and call
   `notify/2` when the data changes:
 
       Cratis.Arc.Notifier.notify(MyApp.Arc, "authors")

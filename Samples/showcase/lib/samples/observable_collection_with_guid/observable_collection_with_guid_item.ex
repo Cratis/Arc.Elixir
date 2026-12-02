@@ -4,5 +4,10 @@
 defmodule Samples.ObservableCollectionWithGuid.ObservableCollectionWithGuidItem do
   @moduledoc "An item identified by a GUID, so the change set keys on a value that is not a number."
 
-  defstruct id: "", label: ""
+  use Cratis.Chronicle.Schema
+
+  schema do
+    field :id, :uuid
+    field :label, :string
+  end
 end

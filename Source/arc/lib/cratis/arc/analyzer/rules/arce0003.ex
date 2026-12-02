@@ -3,10 +3,10 @@
 
 defmodule Cratis.Arc.Analyzer.Rules.ARCE0003 do
   @moduledoc """
-  `ARCE0003` - an `@observe` query has neither `:watch` nor `:topics`.
+  `ARCE0003` - an `observe` query has neither `:watch` nor `:topics`.
 
   An observable query re-runs when something it watches changes. With nothing to watch or
-  subscribe to, it runs once per subscription and never again, which is a `@query` with extra
+  subscribe to, it runs once per subscription and never again, which is a `query` with extra
   steps. Kind: module.
   """
 
@@ -18,7 +18,7 @@ defmodule Cratis.Arc.Analyzer.Rules.ARCE0003 do
   def id, do: "ARCE0003"
 
   @impl true
-  def description, do: "An @observe query has neither :watch nor :topics"
+  def description, do: "An observe query has neither :watch nor :topics"
 
   @impl true
   def default_severity, do: :warning
@@ -31,8 +31,8 @@ defmodule Cratis.Arc.Analyzer.Rules.ARCE0003 do
         file: fact.file,
         line: fact.line,
         message:
-          "#{inspect(fact.module)}.#{name}/2 is an @observe query with no :watch and no :topics, " <>
-            "so it never pushes an update. Add `watch: [...]` or `topics: [...]`, or use @query."
+          "#{inspect(fact.module)}.#{name}/2 is an observe query with no :watch and no :topics, " <>
+            "so it never pushes an update. Add `watch: [...]` or `topics: [...]`, or use query."
       }
     end
   end

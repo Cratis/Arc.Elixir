@@ -41,7 +41,7 @@ The **Source** tab shows the same model as [Cratis Screenplay](https://github.co
 
 ## The events of a command
 
-A command returns the events it appends, so Arc reads them from the compiled module: the event types it builds. A reactor's emitted events are found the same way, and the events it handles come from `@handles`. A command that builds its events somewhere else, in another module, shows only what it builds itself.
+A command returns the events it appends, so Arc reads them from the compiled module: the event types it builds. A reactor's emitted events are found the same way, and the events it handles come from its `handle/2` clauses, which Chronicle reads. A command that builds its events somewhere else, in another module, shows only what it builds itself.
 
 ## Names
 

@@ -34,8 +34,8 @@ compilers: [:arc_analyzer] ++ Mix.compilers() ++ [:arc]
 ## What a finding looks like
 
 ```text
-warning: ARCE0003: MyApp.Authors.Listing.live/2 is an @observe query with no :watch and no
-:topics, so it never pushes an update. Add `watch: [...]` or `topics: [...]`, or use @query.
+warning: ARCE0003: MyApp.Authors.Listing.live/2 is an observe query with no :watch and no
+:topics, so it never pushes an update. Add `watch: [...]` or `topics: [...]`, or use query.
   See https://www.cratis.io/arc/elixir/code-analysis/arce0003/
   └─ lib/my_app/authors/listing.ex:12
 ```
@@ -48,7 +48,7 @@ Each finding names the rule ID, the file and line, what is wrong, and a link to 
 | --- | --- | --- | --- |
 | [ARCE0001](ARCE0001.md) | A module declares a schema and `handle/2` but does not `use Cratis.Arc.Command` | module | warning |
 | [ARCE0002](ARCE0002.md) | A command or query is both anonymous and restricted | module | error |
-| [ARCE0003](ARCE0003.md) | An `@observe` query has neither `:watch` nor `:topics` | module | warning |
+| [ARCE0003](ARCE0003.md) | An `observe` query has neither `:watch` nor `:topics` | module | warning |
 | [ARCE0004](ARCE0004.md) | A command appends to Chronicle itself | call | warning |
 | [ARCE0005](ARCE0005.md) | Two commands or queries resolve to the same route | project | error |
 

@@ -16,7 +16,7 @@ authorize policy: :can_publish   # a named policy
 allow_anonymous()                # explicitly open
 ```
 
-On a read model, `authorize` applies to every query in the module. A single query overrides it: `@query authorize: [roles: ["admin"]]` or `@query allow_anonymous: true`.
+On a read model, `authorize` applies to every query in the module. A single query overrides it with an option: `query :all_authors, authorize: [roles: ["admin"]] do ... end` or `query :all_authors, allow_anonymous: true do ... end`.
 
 A caller who is not signed in and hits a requirement gets `isAuthorized: false` with status 403 and the reason in `authorizationFailureReason`. Authorization runs before binding and validation, so a denied caller learns nothing about the request's validity.
 

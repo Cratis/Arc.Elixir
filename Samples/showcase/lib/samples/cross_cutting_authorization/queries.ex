@@ -5,14 +5,12 @@ defmodule Samples.CrossCuttingAuthorization.Queries do
   @moduledoc "Queries that are protected by `Samples.CrossCuttingAuthorization.Filter`."
 
   use Cratis.Arc.ReadModel,
-    model: Samples.CrossCuttingAuthorization.CrossCuttingAuthorizationStatus,
-    types: [checked_at: :datetime]
+    model: Samples.CrossCuttingAuthorization.CrossCuttingAuthorizationStatus
 
   alias Samples.CrossCuttingAuthorization.CrossCuttingAuthorizationStatus
 
   @doc "The current secured status."
-  @query many: false
-  def secured(_args, _ctx) do
+  query :secured, many: false do
     {:ok,
      %CrossCuttingAuthorizationStatus{
        message: "Query authorized and executed through a cross-cutting filter.",

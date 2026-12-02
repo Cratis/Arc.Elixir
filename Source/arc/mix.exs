@@ -45,7 +45,7 @@ defmodule Cratis.Arc.MixProject do
 
   defp deps do
     [
-      {:cratis_chronicle, "~> 4.0"},
+      chronicle_dependency(),
       {:jason, "~> 1.4"},
       {:plug, "~> 1.16"},
       {:websock, "~> 0.5"},
@@ -60,6 +60,15 @@ defmodule Cratis.Arc.MixProject do
       {:igniter, "~> 0.6", optional: true},
       {:ex_doc, ">= 0.0.0", only: :dev, runtime: false}
     ]
+  end
+
+  # CRATIS_CHRONICLE_PATH points at a local Chronicle.Elixir checkout, to build against an
+  # unreleased client before it is on Hex.
+  defp chronicle_dependency do
+    case System.get_env("CRATIS_CHRONICLE_PATH") do
+      nil -> {:cratis_chronicle, "~> 5.0"}
+      path -> {:cratis_chronicle, path: path, override: true}
+    end
   end
 
   defp package do

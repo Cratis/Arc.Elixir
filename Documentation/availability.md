@@ -69,7 +69,7 @@ available when: Cratis.Arc.Availability.Condition.equal("vessel.package", "Plus"
 available when: Cratis.Arc.Availability.Condition.equal("arguments.vesselId", "v-17")
 ```
 
-On a read model `available` gates every query of the module; `@query available: [...]` gates one query. Module, feature and slice come from `Cratis.Arc.Descriptor.slice_location/2`, the same as in generated proxies.
+On a read model `available` gates every query of the module; the `available:` option of `query` or `observe` gates one query. Module, feature and slice come from `Cratis.Arc.Descriptor.slice_location/2`, the same as in generated proxies.
 
 A condition reads `tenant`, `identity.user`, `arguments.<name>` (what the part is about, by its wire name, camelCase) and `<name>.<path>` of a provided value. The tenant and the identity always come from the server; arguments never replace them.
 

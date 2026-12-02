@@ -34,8 +34,8 @@ Each artifact becomes one file, in a folder that mirrors its namespace after `se
 | You wrote | You get |
 | --- | --- |
 | `MyApp.Authors.Registration.RegisterAuthor` | `Authors/Registration/RegisterAuthor.ts`: an `IRegisterAuthor` interface, a `Command` class with route, roles and property descriptors, a validator, and a `use` hook |
-| a `@query` in `MyApp.Authors.Listing.Authors` | `Authors/Listing/AllAuthors.ts`: a `QueryFor` class with parameters, sorting helpers and `use`, `useWithPaging`, `useSuspense`, `useSuspenseWithPaging` and `when` |
-| an `@observe` query | the same as an `ObservableQueryFor`, plus `useChangeStream` for a list |
+| a `query` in `MyApp.Authors.Listing.Authors` | `Authors/Listing/AllAuthors.ts`: a `QueryFor` class with parameters, sorting helpers and `use`, `useWithPaging`, `useSuspense`, `useSuspenseWithPaging` and `when` |
+| an `observe` query | the same as an `ObservableQueryFor`, plus `useChangeStream` for a list |
 | the read model's struct and nested schemas | a class with `@field` decorators |
 | the identity provider's `details:` type | a class to give `useIdentity` or `IdentityProvider.getCurrent`, so `identity.details` is typed |
 | each folder | an `index.ts` re-exporting the files in it |
@@ -80,7 +80,7 @@ The type named by `use Cratis.Arc.Identity.Provider, details: …` is generated 
 | `Cratis.Chronicle.Concept` | the primitive it wraps |
 | a struct or `Cratis.Arc.Schema` module | a generated class |
 
-A read model's fields come from its struct defaults, and a `nil` or `""` default reads as a string. Override with `use Cratis.Arc.ReadModel, types: [id: :uuid]`, or declare the model with `Cratis.Arc.Schema`.
+A read model's field types come from the model. A Chronicle read model declares them in its `schema`, so `field :id, :uuid` becomes a `Guid`. A plain struct has them inferred from its defaults, where a `nil` or `""` default reads as a string; to give it other types, `use Cratis.Chronicle.Schema` and declare its fields in a `schema` block. A MongoDB document uses the types it declares in `types:`.
 
 ## Safety
 

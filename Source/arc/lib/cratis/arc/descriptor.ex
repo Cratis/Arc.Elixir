@@ -37,7 +37,6 @@ defmodule Cratis.Arc.Descriptor do
     :response,
     :key,
     :model,
-    :model_types,
     :queries,
     :availability,
     consumes: [],
