@@ -64,6 +64,20 @@ defmodule Cratis.Arc.EventModelTest do
     end
   end
 
+  describe "a read model that projects its own events" do
+    test "makes the view over it consume the events it maps" do
+      slice = Enum.find(Builder.build(@app).slices, &(&1.name == "Reading"))
+
+      assert slice.type == 1
+      assert slice.model == ArcFixtures.Journal.Entry
+
+      assert Enum.map(slice.external, & &1.name) |> Enum.sort() == [
+               "EntryStruck",
+               "EntryWritten"
+             ]
+    end
+  end
+
   describe "the documents" do
     setup do
       %{documents: @app |> Builder.build() |> Documents.build("fixtures")}
