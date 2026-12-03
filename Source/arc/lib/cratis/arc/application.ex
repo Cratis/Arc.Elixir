@@ -51,6 +51,8 @@ defmodule Cratis.Arc.Application do
     * `:event_model` - serve the event model explorer at `/.cratis/event-model`, see `Cratis.Arc.EventModel`:
       `:auto` (default; development only), `true` or `false`. `:event_model_apps` lists further OTP
       applications whose embedded event models it shows
+    * `:localization` - opt-in UI language policy; see `Cratis.Arc.Localization`
+    * `:message_catalogs` - application message catalogs registered together at initialization
     * `:expose_exceptions` - include exception messages and stack traces in results; default
       `false`, which replaces them with a generic message (the detail is always logged)
     * `:identity_details` - the `Cratis.Arc.Identity.Provider` module to use; by default the single
@@ -65,6 +67,7 @@ defmodule Cratis.Arc.Application do
   """
 
   alias Cratis.Arc.Descriptor
+  alias Cratis.Arc.Localization.{Catalog, Policy}
 
   @key __MODULE__
 
@@ -147,6 +150,7 @@ defmodule Cratis.Arc.Application do
   @spec refresh(module()) :: map()
   def refresh(app) do
     config = app.config()
+    {localization, message_catalog} = localization_config(app, config)
     Cratis.Arc.Tenancy.validate!(config)
     descriptors = discover(config)
     commands = Enum.filter(descriptors, &(&1.kind == :command))
@@ -180,6 +184,8 @@ defmodule Cratis.Arc.Application do
 
     state = %{
       config: config,
+      localization: localization,
+      message_catalog: message_catalog,
       commands: commands,
       read_models: read_models,
       command_routes: command_routes,
@@ -193,6 +199,17 @@ defmodule Cratis.Arc.Application do
 
     :persistent_term.put({@key, app}, state)
     state
+  end
+
+  defp localization_config(app, config) do
+    case :persistent_term.get({@key, app}, nil) do
+      nil ->
+        {Policy.build!(config[:localization]),
+         Catalog.build!(Keyword.get(config, :message_catalogs, []))}
+
+      state ->
+        {state.localization, state.message_catalog}
+    end
   end
 
   # The `/.cratis/availability` observable, present when the application configured availability.

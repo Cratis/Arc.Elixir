@@ -19,6 +19,9 @@ defmodule Cratis.Arc.Validation do
   @doc """
   Builds an error result for the given members.
 
+  `:message_arguments` optionally supplies named scalars for catalog interpolation.
+  Use only values safe to show to the caller, never raw input or diagnostics.
+
       Cratis.Arc.Validation.error("Already registered", [:name])
   """
   @spec error(String.t(), [atom() | String.t()], keyword()) :: ValidationResult.t()
@@ -29,7 +32,8 @@ defmodule Cratis.Arc.Validation do
       members: members,
       state: Keyword.get(opts, :state),
       reason: Keyword.get(opts, :reason, "rule"),
-      reason_detail: Keyword.get(opts, :reason_detail)
+      reason_detail: Keyword.get(opts, :reason_detail),
+      message_arguments: ValidationResult.scalar_arguments(opts[:message_arguments])
     }
   end
 
@@ -65,28 +69,64 @@ defmodule Cratis.Arc.Validation do
   Evaluates the declarative rules of every field in `fields` against `struct`.
   """
   @spec validate_fields(struct(), [Cratis.Arc.Schema.Field.t()]) :: [ValidationResult.t()]
-  def validate_fields(struct, fields) do
+  def validate_fields(struct, fields), do: validate_fields(struct, fields, false)
+
+  @doc false
+  def validate_fields(struct, fields, localized?) do
     Enum.flat_map(fields, fn field ->
       value = Map.get(struct, field.name)
-      check_field(field, value)
+      check_field(field, value, localized?)
     end)
   end
 
-  defp check_field(field, value) do
+  @doc false
+  def framework(result, localized?, detail, args \\ nil)
+  def framework(result, false, _detail, _args), do: result
+
+  def framework(result, true, detail, args),
+    do: %{
+      result
+      | reason_detail: detail,
+        message_arguments: ValidationResult.scalar_arguments(args)
+    }
+
+  defp check_field(field, value, localized?) do
     opts = field.rules_source
     name = field.name
 
     cond do
       opts[:required] && blank?(value) ->
-        [error("'#{Cratis.Arc.Naming.camel(name)}' must not be empty.", [name])]
+        label = Cratis.Arc.Naming.camel(name)
+        result = error("'#{label}' must not be empty.", [name])
+        [framework(result, localized?, "Required", %{"field" => label})]
 
       is_nil(value) ->
         []
 
       true ->
-        Enum.flat_map(rules(opts), &check_rule(&1, name, value))
+        Enum.flat_map(rules(opts), fn rule ->
+          findings = check_rule(rule, name, value)
+          field = Cratis.Arc.Naming.camel(name)
+          Enum.map(findings, &framework(&1, localized?, rule.name, rule_arguments(rule, field)))
+        end)
     end
   end
+
+  defp rule_arguments(%{name: "minLength", args: [min]}, field),
+    do: %{"field" => field, "min" => min}
+
+  defp rule_arguments(%{name: "maxLength", args: [max]}, field),
+    do: %{"field" => field, "max" => max}
+
+  defp rule_arguments(%{name: name, args: [min]}, field)
+       when name in ["greaterThan", "greaterThanOrEqual"],
+       do: %{"field" => field, "min" => min}
+
+  defp rule_arguments(%{name: name, args: [max]}, field)
+       when name in ["lessThan", "lessThanOrEqual"],
+       do: %{"field" => field, "max" => max}
+
+  defp rule_arguments(_rule, field), do: %{"field" => field}
 
   defp check_rule(%{name: "notEmpty"}, _name, _value), do: []
 

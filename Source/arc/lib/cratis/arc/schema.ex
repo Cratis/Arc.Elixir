@@ -214,7 +214,10 @@ defmodule Cratis.Arc.Schema do
   Unknown fields are ignored.
   """
   @spec cast(module(), map()) :: {:ok, struct()} | {:error, [Cratis.Arc.ValidationResult.t()]}
-  def cast(module, wire) when is_map(wire) do
+  def cast(module, wire) when is_map(wire), do: cast(module, wire, false)
+
+  @doc false
+  def cast(module, wire, localized?) when is_map(wire) do
     {values, errors} =
       Enum.reduce(module.__arc_schema__(), {%{}, []}, fn field, {values, errors} ->
         key = Cratis.Arc.Naming.camel(field.name)
@@ -229,7 +232,7 @@ defmodule Cratis.Arc.Schema do
                 {Map.put(values, field.name, value), errors}
 
               :error ->
-                {values, [malformed(field) | errors]}
+                {values, [malformed(field, key, localized?) | errors]}
             end
         end
       end)
@@ -237,11 +240,9 @@ defmodule Cratis.Arc.Schema do
     if errors == [], do: {:ok, struct(module, values)}, else: {:error, Enum.reverse(errors)}
   end
 
-  defp malformed(field) do
-    Cratis.Arc.Validation.error(
-      "'#{Cratis.Arc.Naming.camel(field.name)}' is not a valid #{Cratis.Arc.Types.describe(field.type)}.",
-      [field.name],
-      reason: "malformedRequest"
-    )
+  defp malformed(field, key, localized?) do
+    "'#{key}' is not a valid #{Cratis.Arc.Types.describe(field.type)}."
+    |> Cratis.Arc.Validation.error([field.name], reason: "malformedRequest")
+    |> Cratis.Arc.Validation.framework(localized?, "Arc.ArgumentType", %{"field" => key})
   end
 end

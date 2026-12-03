@@ -21,14 +21,14 @@ defmodule Cratis.Arc.Plug.SseHub do
   for both, so a connection id is never confirmed to someone else). The caller is compared on the
   principal id and whether it is authenticated; the tenant is not compared, and each subscription
   runs with the context of the POST that created it, so a client that sets the tenant header on
-  its control requests subscribes in that tenant. A connection opened by an anonymous caller has
-  no identity to bind to.
+  its control requests subscribes in that tenant. Subscriptions retain the UI language of the
+  stream handshake. A connection opened by an anonymous caller has no identity to bind to.
   """
 
   import Plug.Conn
 
+  alias Cratis.Arc.{Localization, QueryResult}
   alias Cratis.Arc.Plug.HubSession
-  alias Cratis.Arc.QueryResult
 
   @control_timeout 5_000
 
@@ -129,8 +129,10 @@ defmodule Cratis.Arc.Plug.SseHub do
     end
   end
 
-  defp control_message(session, :subscribe, body, ctx),
-    do: HubSession.subscribe(session, body, ctx)
+  defp control_message(session, :subscribe, body, ctx) do
+    language = Localization.ui_language(session.ctx)
+    HubSession.subscribe(session, body, Localization.with_ui_language(ctx, language))
+  end
 
   defp control_message(session, :unsubscribe, body, _ctx) do
     {status, session} = HubSession.unsubscribe(session, body)

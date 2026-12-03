@@ -10,6 +10,7 @@ defmodule Cratis.Arc.Plug.Sse do
   import Plug.Conn
 
   alias Cratis.Arc.{QueryResult, Subscription}
+  alias Cratis.Arc.Plug.Localization
 
   def stream(conn, app, descriptor, query, ctx) do
     conn =
@@ -44,9 +45,9 @@ defmodule Cratis.Arc.Plug.Sse do
     lowered = Map.new(params, fn {k, v} -> {String.downcase(k), v} end)
 
     args =
-      Map.reject(params, fn {k, _} ->
-        String.downcase(k) in ~w(page pagesize sortby sortdirection)
-      end)
+      params
+      |> Map.reject(fn {k, _} -> String.downcase(k) in ~w(page pagesize sortby sortdirection) end)
+      |> then(&Localization.stream_arguments(conn, &1))
 
     opts = [
       page: to_int(lowered["page"]),
