@@ -182,6 +182,38 @@ defmodule Cratis.Arc.LocalizationTest do
     end
   end
 
+  test "only parsed negative paging controls get minimum rule descriptors" do
+    for {field, detail} <- [{"page", "Arc.PageMin"}, {"pageSize", "Arc.PageSizeMin"}],
+        {method, value} <- [{"GET", "-1"}, {"QUERY", -1}] do
+      response = paging_request(method, field, value) |> call(App)
+
+      assert response.status == 400
+
+      assert %{
+               "reason" => "rule",
+               "reasonDetail" => ^detail,
+               "messageArguments" => %{"min" => 0}
+             } = finding(response)
+    end
+  end
+
+  test "non-integer paging controls are malformed without a descriptor" do
+    for field <- ["page", "pageSize"],
+        {method, value} <- [{"GET", "abc"}, {"GET", "-1.5"}, {"QUERY", "abc"}, {"QUERY", -1.5}] do
+      paging_request(method, field, value)
+      |> call(App)
+      |> assert_malformed_query()
+    end
+  end
+
+  test "malformed QUERY bodies do not invent a descriptor" do
+    for body <- ["{", "[]", ~s({"arguments":[]}), ~s({"paging":[]}), ~s({"sorting":[]})] do
+      conn("QUERY", @query, body)
+      |> call(App)
+      |> assert_malformed_query()
+    end
+  end
+
   test "authored named scalar arguments survive the wire and unsupported values do not" do
     for app <- [App, Invariant] do
       assert %{"reasonDetail" => "NameUnavailable", "messageArguments" => arguments} =
@@ -335,6 +367,19 @@ defmodule Cratis.Arc.LocalizationTest do
       {:ok, more} = :gen_tcp.recv(socket, 0, 3_000)
       recv_until(socket, bytes <> more, delimiter)
     end
+  end
+
+  defp paging_request("GET", field, value),
+    do: conn(:get, @query <> "?" <> URI.encode_query(%{field => value}))
+
+  defp paging_request("QUERY", field, value),
+    do: conn("QUERY", @query, Jason.encode!(%{"paging" => %{field => value}}))
+
+  defp assert_malformed_query(response) do
+    assert response.status == 400
+    assert %{"reason" => "malformedRequest"} = finding = finding(response)
+    refute Map.has_key?(finding, "reasonDetail")
+    refute Map.has_key?(finding, "messageArguments")
   end
 
   defp post(app, body) do

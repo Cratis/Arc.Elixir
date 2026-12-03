@@ -174,14 +174,14 @@ defmodule Cratis.Arc.Plug do
           opts = {paging["page"], paging["pageSize"], sorting["field"], sorting["direction"]}
           query_options(conn, args, opts, "The QUERY body is not valid.")
         else
-          {:error, conn, "The QUERY body is not valid.", "Arc.QueryBody", nil}
+          {:error, conn, "The QUERY body is not valid.", nil, nil}
         end
 
       {:ok, conn, _} ->
-        {:error, conn, "The request body must be a JSON object.", "Arc.QueryBody", nil}
+        {:error, conn, "The request body must be a JSON object.", nil, nil}
 
       {:error, conn, message} ->
-        {:error, conn, message, "Arc.QueryBody", nil}
+        {:error, conn, message, nil, nil}
     end
   end
 
@@ -191,9 +191,10 @@ defmodule Cratis.Arc.Plug do
          {:order, {:ok, direction}} <- {:order, direction(order)} do
       {:ok, conn, args, [page: page, page_size: size, sort_by: sort, sort_direction: direction]}
     else
-      {:page, :error} -> {:error, conn, message, "Arc.PageMin", %{"min" => 0}}
-      {:size, :error} -> {:error, conn, message, "Arc.PageSizeMin", %{"min" => 0}}
+      {:page, :negative} -> {:error, conn, message, "Arc.PageMin", %{"min" => 0}}
+      {:size, :negative} -> {:error, conn, message, "Arc.PageSizeMin", %{"min" => 0}}
       {:order, :error} -> {:error, conn, message, "Arc.SortDirection", nil}
+      {_paging, :error} -> {:error, conn, message, nil, nil}
     end
   end
 
@@ -202,10 +203,11 @@ defmodule Cratis.Arc.Plug do
 
   defp non_negative(nil), do: {:ok, nil}
   defp non_negative(v) when is_integer(v) and v >= 0, do: {:ok, v}
+  defp non_negative(v) when is_integer(v), do: :negative
 
   defp non_negative(v) when is_binary(v) do
     case Integer.parse(v) do
-      {i, ""} when i >= 0 -> {:ok, i}
+      {i, ""} -> non_negative(i)
       _ -> :error
     end
   end
