@@ -9,7 +9,7 @@ defmodule Cratis.Arc.Plug.Introspection do
   import Plug.Conn
 
   alias Cratis.Arc.Descriptor
-  alias Cratis.Arc.Plug.Request
+  alias Cratis.Arc.Plug.{Localization, Request}
 
   def call(conn, app, state) do
     case {conn.method, conn.request_path} do
@@ -65,7 +65,7 @@ defmodule Cratis.Arc.Plug.Introspection do
   defp hub(conn, app) do
     case Request.build(conn, app) do
       {:ok, conn, ctx} ->
-        conn |> WebSockAdapter.upgrade(Cratis.Arc.Plug.Hub, %{app: app, ctx: ctx}, []) |> halt()
+        Localization.upgrade(conn, Cratis.Arc.Plug.Hub, %{app: app, ctx: ctx})
 
       {:unauthenticated, conn} ->
         json(conn, 401, %{"message" => "Authentication failed."})

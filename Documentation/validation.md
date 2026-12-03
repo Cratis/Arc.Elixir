@@ -39,7 +39,7 @@ Define `validate/2` for anything declarations cannot say. It runs after the decl
 
 ## Results, reasons and severities
 
-A result carries `severity`, `message`, `members`, `state`, `reason` and `reasonDetail`. `reason` says what composed it and is an open set; clients must tolerate new values.
+A result carries `severity`, `message`, `members`, `state`, `reason`, `reasonDetail`, and optional `messageArguments` for [localization](localization.md). `reason` says what composed it and is an open set; clients must tolerate new values.
 
 | Reason | Meaning |
 | --- | --- |

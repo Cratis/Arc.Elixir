@@ -31,7 +31,8 @@ defmodule Cratis.Arc.Plug do
 
   import Plug.Conn
 
-  alias Cratis.Arc.{CommandResult, Descriptor, QueryResult, Validation}
+  alias Cratis.Arc.{CommandResult, Descriptor, Localization, QueryResult, Validation}
+  alias Cratis.Arc.Plug.Localization, as: RequestLocalization
   alias Cratis.Arc.Plug.{Introspection, Request}
 
   @impl true
@@ -124,10 +125,21 @@ defmodule Cratis.Arc.Plug do
 
               respond(conn, QueryResult.status(result), QueryResult.to_wire(result))
 
-            {:error, conn, message} ->
+            {:error, conn, message, detail, args} ->
+              localized? = Localization.descriptors_enabled?(ctx)
+
+              reason =
+                if localized? and detail in ["Arc.PageMin", "Arc.PageSizeMin"],
+                  do: "rule",
+                  else: "malformedRequest"
+
+              finding =
+                Validation.error(message, [], reason: reason)
+                |> Validation.framework(localized?, detail, args)
+
               result = %QueryResult{
                 correlation_id: ctx.correlation_id,
-                validation_results: [Validation.error(message, [], reason: "malformedRequest")]
+                validation_results: [finding]
               }
 
               respond(conn, 400, QueryResult.to_wire(result))
@@ -141,16 +153,14 @@ defmodule Cratis.Arc.Plug do
   defp request_options(%{method: "GET"} = conn, _app) do
     params = Plug.Conn.Query.decode(conn.query_string)
     lowered = Map.new(params, fn {k, v} -> {String.downcase(k), v} end)
-    args = Map.reject(params, fn {k, _} -> String.downcase(k) in @reserved end)
 
-    with {:ok, page} <- non_negative(lowered["page"]),
-         {:ok, size} <- non_negative(lowered["pagesize"]),
-         {:ok, direction} <- direction(lowered["sortdirection"]) do
-      {:ok, conn, args,
-       [page: page, page_size: size, sort_by: lowered["sortby"], sort_direction: direction]}
-    else
-      :error -> {:error, conn, "The paging or sorting arguments are not valid."}
-    end
+    args =
+      params
+      |> Map.reject(fn {k, _} -> String.downcase(k) in @reserved end)
+      |> then(&RequestLocalization.stream_arguments(conn, &1))
+
+    opts = {lowered["page"], lowered["pagesize"], lowered["sortby"], lowered["sortdirection"]}
+    query_options(conn, args, opts, "The paging or sorting arguments are not valid.")
   end
 
   defp request_options(conn, app) do
@@ -160,21 +170,31 @@ defmodule Cratis.Arc.Plug do
         paging = Map.get(body, "paging", %{})
         sorting = Map.get(body, "sorting", %{})
 
-        with true <- query_body_maps?(args, paging, sorting),
-             {:ok, page} <- non_negative(paging["page"]),
-             {:ok, size} <- non_negative(paging["pageSize"]),
-             {:ok, direction} <- direction(sorting["direction"]) do
-          {:ok, conn, args,
-           [page: page, page_size: size, sort_by: sorting["field"], sort_direction: direction]}
+        if query_body_maps?(args, paging, sorting) do
+          opts = {paging["page"], paging["pageSize"], sorting["field"], sorting["direction"]}
+          query_options(conn, args, opts, "The QUERY body is not valid.")
         else
-          _ -> {:error, conn, "The QUERY body is not valid."}
+          {:error, conn, "The QUERY body is not valid.", nil, nil}
         end
 
       {:ok, conn, _} ->
-        {:error, conn, "The request body must be a JSON object."}
+        {:error, conn, "The request body must be a JSON object.", nil, nil}
 
       {:error, conn, message} ->
-        {:error, conn, message}
+        {:error, conn, message, nil, nil}
+    end
+  end
+
+  defp query_options(conn, args, {page, size, sort, order}, message) do
+    with {:page, {:ok, page}} <- {:page, non_negative(page)},
+         {:size, {:ok, size}} <- {:size, non_negative(size)},
+         {:order, {:ok, direction}} <- {:order, direction(order)} do
+      {:ok, conn, args, [page: page, page_size: size, sort_by: sort, sort_direction: direction]}
+    else
+      {:page, :negative} -> {:error, conn, message, "Arc.PageMin", %{"min" => 0}}
+      {:size, :negative} -> {:error, conn, message, "Arc.PageSizeMin", %{"min" => 0}}
+      {:order, :error} -> {:error, conn, message, "Arc.SortDirection", nil}
+      {_paging, :error} -> {:error, conn, message, nil, nil}
     end
   end
 
@@ -183,10 +203,11 @@ defmodule Cratis.Arc.Plug do
 
   defp non_negative(nil), do: {:ok, nil}
   defp non_negative(v) when is_integer(v) and v >= 0, do: {:ok, v}
+  defp non_negative(v) when is_integer(v), do: :negative
 
   defp non_negative(v) when is_binary(v) do
     case Integer.parse(v) do
-      {i, ""} when i >= 0 -> {:ok, i}
+      {i, ""} -> non_negative(i)
       _ -> :error
     end
   end
@@ -247,7 +268,10 @@ defmodule Cratis.Arc.Plug do
   defp malformed(conn, ctx, message) do
     result = %CommandResult{
       correlation_id: ctx.correlation_id,
-      validation_results: [Validation.error(message, [], reason: "malformedRequest")]
+      validation_results: [
+        Validation.error(message, [], reason: "malformedRequest")
+        |> Validation.framework(Localization.descriptors_enabled?(ctx), "Arc.CommandBody")
+      ]
     }
 
     respond(conn, 400, CommandResult.to_wire(result))
@@ -268,9 +292,7 @@ defmodule Cratis.Arc.Plug do
     do: get_req_header(conn, "accept") |> Enum.any?(&String.contains?(&1, "text/event-stream"))
 
   defp upgrade_direct(conn, socket_state) do
-    conn
-    |> WebSockAdapter.upgrade(Cratis.Arc.Plug.DirectSocket, socket_state, [])
-    |> halt()
+    RequestLocalization.upgrade(conn, Cratis.Arc.Plug.DirectSocket, socket_state)
   end
 
   @doc false

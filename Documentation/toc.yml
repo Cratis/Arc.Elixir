@@ -12,6 +12,8 @@
   href: results.md
 - name: Validation
   href: validation.md
+- name: Localization
+  href: localization.md
 - name: Authorization and identity
   href: authorization-and-identity.md
 - name: Availability

@@ -16,7 +16,8 @@ defmodule Cratis.Arc.ValidationResult do
             members: [],
             state: nil,
             reason: "rule",
-            reason_detail: nil
+            reason_detail: nil,
+            message_arguments: nil
 
   @type severity :: :unknown | :information | :warning | :error
   @type t :: %__MODULE__{
@@ -25,7 +26,8 @@ defmodule Cratis.Arc.ValidationResult do
           members: [atom() | String.t()],
           state: term(),
           reason: String.t(),
-          reason_detail: String.t() | nil
+          reason_detail: String.t() | nil,
+          message_arguments: %{optional(String.t()) => String.t() | boolean() | number()} | nil
         }
 
   @doc "The numeric wire value of a severity."
@@ -48,7 +50,27 @@ defmodule Cratis.Arc.ValidationResult do
     base
     |> put_unless_nil("state", result.state)
     |> put_unless_nil("reasonDetail", result.reason_detail)
+    |> put_unless_nil("messageArguments", scalar_arguments(result.message_arguments))
   end
+
+  @doc false
+  def scalar_arguments(args) when is_map(args) do
+    args =
+      Map.filter(args, fn {key, value} ->
+        is_binary(key) and key != "" and String.valid?(key) and scalar?(value)
+      end)
+
+    if map_size(args) > 0, do: args
+  end
+
+  def scalar_arguments(_), do: nil
+
+  @safe_integer 9_007_199_254_740_991
+  defp scalar?(value) when is_number(value),
+    do: value >= -@safe_integer and value <= @safe_integer
+
+  defp scalar?(value) when is_binary(value), do: String.valid?(value)
+  defp scalar?(value), do: is_boolean(value)
 
   defp member_name(member) when is_atom(member), do: Cratis.Arc.Naming.camel(member)
   defp member_name(member), do: to_string(member)

@@ -16,7 +16,7 @@ defmodule Cratis.Arc.Pipeline do
 
   require Logger
 
-  alias Cratis.Arc.{Context, CommandResult, QueryResult, Validation}
+  alias Cratis.Arc.{Context, CommandResult, Localization, QueryResult, Validation}
   alias Cratis.Arc.Descriptor.Query
 
   @generic_message "An unexpected error occurred. See the server logs using the correlation id."
@@ -46,7 +46,7 @@ defmodule Cratis.Arc.Pipeline do
 
     with_logger_metadata(ctx, fn ->
       with :ok <- available(Cratis.Arc.Availability.check_command(ctx, module, input), base),
-           {:ok, command} <- bind_command(module, input, base),
+           {:ok, command} <- bind_command(module, input, ctx, base),
            :ok <- authorize(descriptor.authorization, ctx, command, base),
            :ok <- filter(Cratis.Arc.Filter.run_command(ctx, descriptor), base),
            :ok <- validate_command(module, descriptor, command, ctx, base) do
@@ -83,10 +83,10 @@ defmodule Cratis.Arc.Pipeline do
         exception_messages: ["The availability could not be decided. Try again."]
     }
 
-  defp bind_command(_module, %{__struct__: _} = command, _base), do: {:ok, command}
+  defp bind_command(_module, %{__struct__: _} = command, _ctx, _base), do: {:ok, command}
 
-  defp bind_command(module, wire, base) when is_map(wire) do
-    case Cratis.Arc.Schema.cast(module, wire) do
+  defp bind_command(module, wire, ctx, base) when is_map(wire) do
+    case Cratis.Arc.Schema.cast(module, wire, Localization.descriptors_enabled?(ctx)) do
       {:ok, command} -> {:ok, command}
       {:error, results} -> {:halt, %{base | validation_results: results}}
     end
@@ -121,7 +121,12 @@ defmodule Cratis.Arc.Pipeline do
     do: {:halt, %{base | validation_results: normalize_results({:error, errors})}}
 
   defp validate_command(module, descriptor, command, ctx, base) do
-    declared = Validation.validate_fields(command, descriptor.fields)
+    declared =
+      Validation.validate_fields(
+        command,
+        descriptor.fields,
+        Localization.descriptors_enabled?(ctx)
+      )
 
     custom =
       if function_exported?(module, :validate, 2),
@@ -226,7 +231,7 @@ defmodule Cratis.Arc.Pipeline do
              ),
            :ok <- authorize_query(query.authorization, ctx, base),
            :ok <- filter(Cratis.Arc.Filter.run_query(ctx, descriptor, query), base),
-           {:ok, args} <- bind_arguments(query, raw_args, base) do
+           {:ok, args} <- bind_arguments(query, raw_args, ctx, base) do
         ctx = %{ctx | query: Map.new(opts)}
 
         case apply(descriptor.module, query.name, [args, ctx]) do
@@ -265,7 +270,8 @@ defmodule Cratis.Arc.Pipeline do
     end
   end
 
-  defp bind_arguments(query, raw, base) do
+  defp bind_arguments(query, raw, ctx, base) do
+    localized? = Localization.descriptors_enabled?(ctx)
     lookup = Map.new(raw, fn {k, v} -> {String.downcase(to_string(k)), v} end)
 
     {args, errors} =
@@ -275,13 +281,13 @@ defmodule Cratis.Arc.Pipeline do
         case Map.fetch(lookup, wire) do
           :error ->
             if param.required?,
-              do: {args, [missing(param) | errors]},
+              do: {args, [missing(param, localized?) | errors]},
               else: {Map.put(args, param.name, nil), errors}
 
           {:ok, value} ->
             case Cratis.Arc.Types.cast(param.type, value) do
               {:ok, casted} -> {Map.put(args, param.name, casted), errors}
-              :error -> {args, [malformed(param) | errors]}
+              :error -> {args, [malformed(param, localized?) | errors]}
             end
         end
       end)
@@ -291,21 +297,22 @@ defmodule Cratis.Arc.Pipeline do
       else: {:halt, %{base | validation_results: Enum.reverse(errors)}}
   end
 
-  defp missing(param),
-    do:
-      Validation.error(
-        "The argument '#{Cratis.Arc.Naming.camel(param.name)}' is required.",
-        [param.name],
-        reason: "malformedRequest"
-      )
+  defp missing(param, localized?) do
+    field = Cratis.Arc.Naming.camel(param.name)
+    reason = if localized?, do: "rule", else: "malformedRequest"
 
-  defp malformed(param),
-    do:
-      Validation.error(
-        "The argument '#{Cratis.Arc.Naming.camel(param.name)}' is not a valid #{Cratis.Arc.Types.describe(param.type)}.",
-        [param.name],
-        reason: "malformedRequest"
-      )
+    "The argument '#{field}' is required."
+    |> Validation.error([param.name], reason: reason)
+    |> Validation.framework(localized?, "Required", %{"field" => field})
+  end
+
+  defp malformed(param, localized?) do
+    field = Cratis.Arc.Naming.camel(param.name)
+
+    "The argument '#{field}' is not a valid #{Cratis.Arc.Types.describe(param.type)}."
+    |> Validation.error([param.name], reason: "malformedRequest")
+    |> Validation.framework(localized?, "Arc.ArgumentType", %{"field" => field})
+  end
 
   defp shape(%Cratis.Arc.Page{} = page, _descriptor, _query, _opts, base),
     do: %{

@@ -51,6 +51,7 @@ The Elixir structs are `Cratis.Arc.CommandResult` and `Cratis.Arc.QueryResult`. 
 | `reason` | string | An open set; defaults to `rule` |
 | `state` | any | Present only when set |
 | `reasonDetail` | string | Present only when set |
+| `messageArguments` | object | Optional named string, boolean, or number values, see [Localization](localization.md) |
 
 See [Validation](validation.md#results-reasons-and-severities) for the reasons.
 

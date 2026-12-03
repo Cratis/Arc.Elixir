@@ -11,6 +11,7 @@ defmodule Cratis.Arc.Context do
 
     * `:application` - the `Cratis.Arc.Application` module running the artifact
     * `:principal` - the `Cratis.Arc.Principal` of the caller
+    * `:ui_language` - the selected UI language, or `nil`
     * `:tenant` - the resolved tenant, or `nil`
     * `:correlation_id` / `:causation_id` - tracing identifiers (correlation is echoed on the response)
     * `:metadata` - free-form map; copied to the Chronicle append as causation properties
@@ -29,6 +30,7 @@ defmodule Cratis.Arc.Context do
   defstruct application: nil,
             principal: %Principal{},
             tenant: nil,
+            ui_language: nil,
             correlation_id: nil,
             causation_id: nil,
             metadata: %{},
@@ -42,6 +44,7 @@ defmodule Cratis.Arc.Context do
           application: module() | nil,
           principal: Principal.t(),
           tenant: String.t() | nil,
+          ui_language: String.t() | nil,
           correlation_id: String.t() | nil,
           causation_id: String.t() | nil,
           metadata: map(),

@@ -20,6 +20,7 @@ Arc for Elixir is a source preview. This page states what it does not do, so you
 | The result envelopes, field for field | `Cratis.Arc.EnvelopeTest` pins the exact key sets and types of both |
 | Identity: `/.cratis/me`, the details schema, development users and tenants, trusted client principal headers | The identity specs, and the real `IdentityProvider` in the contract run |
 | Generated TypeScript: deterministic, strict compilation, runtime behavior with the real client | `ContractTests/run.sh`, including commands, validation, authorization, queries, paging, sorting, `QUERY`, the WebSocket hub and Server-Sent Events |
+| UI language negotiation and validation descriptors | Shared v1 conformance vectors and localized Plug/Bandit specs; see [Localization](localization.md) |
 | LiveView forms, observable assigns, authorization on every call | The LiveView specs |
 
 Not verified: behavior against a running Chronicle kernel in this repository's CI. The in-memory kernel runs appends and constraints, but not read-model queries. The samples document how to run against a development kernel.
