@@ -10,8 +10,7 @@ defmodule Cratis.Arc.Plug.Localization do
 
   @sse_path "/.cratis/queries/sse"
   @sse_controls Enum.map(~w(subscribe unsubscribe), &(@sse_path <> "/" <> &1))
-  @hint_argument "cratisuiculture"
-  @hint "_" <> @hint_argument
+  @hint "_cratisuiculture"
   @query_limit 1_000_000
   @bad_escape ~r/%(?![a-fA-F0-9]{2})/
   @culture_cookie ~r/\Ac=([^=|\"]*)\|uic=([^=|\"]*)\z/
@@ -52,7 +51,7 @@ defmodule Cratis.Arc.Plug.Localization do
   defp response_headers(conn), do: conn
 
   def stream_arguments(%{private: %{arc_localization_handshake: true}}, args) do
-    Map.reject(args, fn {key, _} -> ascii_lower(key) in [@hint, @hint_argument] end)
+    Map.reject(args, fn {key, _} -> ascii_lower(key) == @hint end)
   end
 
   def stream_arguments(_conn, args), do: args

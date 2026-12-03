@@ -273,14 +273,7 @@ defmodule Cratis.Arc.LocalizationTest do
     assert Localization.message(ctx, "greeting") == {:ok, "Bonjour"}
   end
 
-  test "ordinary GET queries still bind the normalized stream hint name as an argument" do
-    response = conn(:get, @observable <> "?cratisUiCulture=would-bind") |> call(App)
-
-    assert response.status == 200
-    assert %{"data" => %{"id" => "would-bind"}} = Jason.decode!(response.resp_body)
-  end
-
-  test "Bandit handshakes send the selected language on direct and hub SSE and WebSocket" do
+  test "Bandit handshakes select the stream language without consuming a real query argument" do
     server = start_supervised!({Bandit, plug: Host, port: 0, ip: :loopback})
     {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
     sse_headers = ["accept: text/event-stream"]
@@ -292,25 +285,33 @@ defmodule Cratis.Arc.LocalizationTest do
       "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ=="
     ]
 
-    for {route, headers, status} <- [
-          {@observable, sse_headers, 200},
-          {"/.cratis/queries/sse", [], 200},
-          {@observable, ws_headers, 101},
-          {"/.cratis/queries/ws", ws_headers, 101},
-          {"/.cratis/queries/ws", Enum.take(ws_headers, 2), 400}
+    hint = "?_cratisUiCulture=fr"
+    direct = @observable <> hint
+
+    for {path, headers, status, argument} <- [
+          {direct, sse_headers, 200, "not-bound"},
+          {direct <> "&cratisUiCulture=caller-value", sse_headers, 200, "caller-value"},
+          {"/.cratis/queries/sse" <> hint, [], 200, nil},
+          {direct, ws_headers, 101, nil},
+          {"/.cratis/queries/ws" <> hint, ws_headers, 101, nil},
+          {"/.cratis/queries/ws" <> hint, Enum.take(ws_headers, 2), 400, nil}
         ] do
-      direct_sse? = route == @observable and status == 200
-      path = route <> "?_cratisUiCulture=fr"
-      # The argument binder recognizes the normalized key without the leading underscore.
-      path = if direct_sse?, do: path <> "&cratisUiCulture=would-bind", else: path
-      wire = handshake(port, path, headers, direct_sse?)
+      wire = handshake(port, path, headers, argument != nil)
       assert wire =~ "HTTP/1.1 #{status} "
       assert String.downcase(wire) =~ "content-language: fr\r\n"
       assert String.downcase(wire) =~ "vary: accept-language\r\n"
 
-      if direct_sse? do
+      if argument != nil do
+        # GET leaves the hint in the raw arguments: case folding cannot remove its leading
+        # underscore, and a declared parameter's camel-cased wire name cannot start with one.
+        response = conn(:get, path) |> call(App)
+        assert response.status == 200
+
+        assert %{"data" => %{"name" => "en", "id" => ^argument}} =
+                 Jason.decode!(response.resp_body)
+
         assert [_, body] = Regex.run(~r/data: (\{.*\})\n\n/, wire)
-        assert %{"data" => %{"name" => "fr", "id" => "not-bound"}} = Jason.decode!(body)
+        assert %{"data" => %{"name" => "fr", "id" => ^argument}} = Jason.decode!(body)
       end
     end
   end
