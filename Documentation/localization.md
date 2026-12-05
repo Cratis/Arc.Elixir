@@ -1,6 +1,6 @@
 ---
 title: Localization
-description: Enable UI language negotiation and message catalogs for Arc for Elixir requests, streams, and background work.
+description: Enable UI language negotiation and message catalogs for Arc for Elixir, so requests, streams, and background work all resolve text in the caller's language.
 ---
 <!-- Copyright (c) Cratis. All rights reserved. -->
 <!-- Licensed under the MIT license. See LICENSE file in the project root for full license information. -->
