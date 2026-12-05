@@ -1,6 +1,6 @@
 ---
 title: Upgrading
-description: Upgrade Arc for Elixir to 2.0 with mix arc.upgrade, which turns @query and @observe functions into query and observe blocks and moves the application to Chronicle for Elixir 5.0.
+description: Upgrade Arc for Elixir to 2.0 with mix arc.upgrade, which turns @query and @observe functions into query and observe blocks and moves to Chronicle 5.0.
 ---
 
 ## Upgrading to 2.0
