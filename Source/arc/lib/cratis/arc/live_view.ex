@@ -137,7 +137,8 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
 
       if is_list(headers) or match?(%URI{}, uri) do
         %Plug.Conn{
-          req_headers: Enum.map(List.wrap(headers), fn {name, value} -> {String.downcase(name), value} end),
+          req_headers:
+            Enum.map(List.wrap(headers), fn {name, value} -> {String.downcase(name), value} end),
           host: (uri && uri.host) || "",
           query_string: (uri && uri.query) || "",
           private: %{arc_application: application}
