@@ -200,6 +200,35 @@ defmodule Cratis.Arc.Availability do
         args
       )
 
+  @doc """
+  Decides a part by its key (`{:command, module}` or `{:query, module, name}`, as listed in the parts of the
+  application) for a context. A part the application does not know is available.
+  """
+  @spec check_part(Context.t(), tuple(), map()) :: verdict()
+  def check_part(%Context{application: nil}, _key, _args), do: :ok
+  def check_part(ctx, key, args), do: check(ctx, key, args)
+
+  @doc """
+  The parts of an application that sit at or below a module, feature, sub-feature or slice, given as the
+  segments of its path, for example `["Fleet", "Commercial", "Packages"]`.
+  """
+  @spec parts_under(module(), [String.t()]) :: [map()]
+  def parts_under(app, segments) do
+    case Cratis.Arc.Application.state(app)[:availability] do
+      %{list: list} -> Enum.filter(list, &(Enum.take(location(&1), length(segments)) == segments))
+      _ -> []
+    end
+  end
+
+  @doc "Whether the application has any part at all, that is, whether availability decides anything."
+  @spec any_parts?(module()) :: boolean()
+  def any_parts?(app) do
+    match?(%{list: [_ | _]}, Cratis.Arc.Application.state(app)[:availability])
+  end
+
+  defp location(%{module: module, feature: feature, slice: slice}),
+    do: Enum.reject([module | String.split(feature, ".")] ++ [slice], &(&1 in [nil, ""]))
+
   defp check(ctx, key, arguments) do
     app = ctx.application
     state = Cratis.Arc.Application.state(app)

@@ -135,7 +135,7 @@ end
 <section :if={@available[:history]}>...</section>
 ```
 
-- The first argument names the gate; the second is a command module or `{read_model, query_name}`.
+- The first argument names the gate; the second is a command module, `{read_model, query_name}`, or `level: path`, a module, feature, sub-feature or slice by the path of its names. A level is available when at least one part below it is, the same rule the client's availability tree uses, so a level that is gated or suspended is not. A path the application does not have raises, so a typo is not an answer.
 - **A string** names an event. While the part is not available to the caller the event is refused before your `handle_event/3`, so the handler does not check again. `@available["dock"]` tells the template.
 - **An atom** only fills `@available[name]`, for a section that has no event.
 - `@available` is decided after `mount/3` and when the params change (a page mounted at the router), and again whenever audiences or suspensions change, so a connected page shows and hides live. A page that is not mounted at the router calls `Cratis.Arc.LiveView.refresh_available/1` after `mount/3` assigns the tenant and the caller.

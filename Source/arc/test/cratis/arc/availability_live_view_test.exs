@@ -124,6 +124,8 @@ defmodule Cratis.Arc.AvailabilityGateTest do
 
     gate("dock", ArcAvail.Fleet.Gated.Dock)
     gate(:ping, ArcAvail.Fleet.Open.Ping)
+    gate(:gated_area, level: "Fleet.Gated")
+    gate(:fleet, level: "Fleet")
 
     def render(assigns), do: ~H""
   end
@@ -148,7 +150,12 @@ defmodule Cratis.Arc.AvailabilityGateTest do
   end
 
   test "the gates are declared in order, by name" do
-    assert [{"dock", ArcAvail.Fleet.Gated.Dock}, {:ping, ArcAvail.Fleet.Open.Ping}] ==
+    assert [
+             {"dock", ArcAvail.Fleet.Gated.Dock},
+             {:ping, ArcAvail.Fleet.Open.Ping},
+             {:gated_area, [level: "Fleet.Gated"]},
+             {:fleet, [level: "Fleet"]}
+           ] ==
              GatedView.__arc_gates__()
   end
 
@@ -218,5 +225,30 @@ defmodule Cratis.Arc.AvailabilityGateTest do
     {:cont, mounted} = mount(socket)
     hook = Enum.find(mounted.private.lifecycle.handle_event, &(&1.id == :arc_gates_events))
     hook.function.(event, %{}, mounted)
+  end
+
+  test "a level is available when at least one part below it is", %{socket: socket} do
+    available = Cratis.Arc.LiveView.refresh_available(socket).assigns.available
+
+    refute available[:gated_area]
+    assert available[:fleet]
+
+    Memory.grant({:tenant, "acme"}, "Plus")
+    assert Cratis.Arc.LiveView.refresh_available(socket).assigns.available[:gated_area]
+  end
+
+  test "a level that is suspended is not available, and its siblings are", %{socket: socket} do
+    Memory.grant({:tenant, "acme"}, "Plus")
+    Memory.suspend("Fleet/Gated")
+    available = Cratis.Arc.LiveView.refresh_available(socket).assigns.available
+
+    refute available[:gated_area]
+    assert available[:fleet]
+  end
+
+  test "a level the application does not have is a mistake, not an answer", %{socket: socket} do
+    assert_raise ArgumentError, ~r/no module, feature or slice "Fleet.Typo"/, fn ->
+      Cratis.Arc.LiveView.available?(socket, level: "Fleet.Typo")
+    end
   end
 end

@@ -72,8 +72,11 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
 
         gate "open-new", MyApp.Fleet.Packages.Registering.RegisterPackage
         gate :history, {MyApp.Fleet.Packages.Listing.Package, :observe_packages}
+        gate :commercial, level: "Fleet.Commercial"
 
-    The first argument names the gate; the second is a command module, or `{read_model, query_name}`.
+    The first argument names the gate; the second is a command module, `{read_model, query_name}`, or
+    `level: path`: a module, feature, sub-feature or slice by the path of its names. A level is available when at
+    least one part below it is, as on the client, so a level that is gated or suspended is not.
 
     A **string** is the name of a `phx-click` (or any other) event. The event is refused before your
     `handle_event/3` runs while the part is not available to the caller, so a handler does not repeat the check, and the
@@ -201,9 +204,34 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
     This is the same decision the pipeline makes first; hiding is presentation, the server still
     refuses. Use `Cratis.Arc.LiveView.Availability.available/1` in a template.
     """
-    @spec available?(Phoenix.LiveView.Socket.t(), module() | {module(), atom()}, map()) ::
-            boolean()
-    def available?(socket, part, arguments \\ %{}) do
+    @spec available?(
+            Phoenix.LiveView.Socket.t(),
+            module() | {module(), atom()} | [level: String.t() | [String.t()]],
+            map()
+          ) :: boolean()
+    def available?(socket, part, arguments \\ %{})
+
+    def available?(socket, [level: level], arguments) do
+      segments = level_segments(level)
+      app = socket.assigns.arc_application
+      ctx = context(socket)
+
+      case Cratis.Arc.Availability.parts_under(app, segments) do
+        [] ->
+          if Cratis.Arc.Availability.any_parts?(app),
+            do:
+              raise(
+                ArgumentError,
+                "no module, feature or slice #{inspect(level)} in the application"
+              ),
+            else: true
+
+        parts ->
+          Enum.any?(parts, &(Cratis.Arc.Availability.check_part(ctx, &1.key, arguments) == :ok))
+      end
+    end
+
+    def available?(socket, part, arguments) do
       ctx = context(socket)
 
       verdict =
@@ -219,6 +247,11 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
 
       verdict == :ok
     end
+
+    defp level_segments(level) when is_binary(level),
+      do: String.split(level, [".", "/"], trim: true)
+
+    defp level_segments(level) when is_list(level), do: level
 
     @doc "Builds the Arc context for the current caller."
     @spec context(Phoenix.LiveView.Socket.t(), keyword()) :: Cratis.Arc.Context.t()
