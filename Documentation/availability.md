@@ -150,6 +150,22 @@ For one-off checks, `Cratis.Arc.LiveView.available?/3` asks the same gate, and t
 </Cratis.Arc.LiveView.Availability.available>
 ```
 
+## The availability tree
+
+Clients ask about a module, a feature, a sub-feature or a slice as well as about a command or query. The server lists only the parts that are not available, and a gate or suspension on a level closes every part below it, so a client derives a level from its parts: it is available when at least one part below it is. For that it needs the structure of the application. Pass `--availability-tree` to `mix arc.gen.proxies`, or set `arc: [availability_tree: "assets/src/arc/availability.ts"]` in `mix.exs`:
+
+```typescript
+export const availability = {
+    Fleet: {
+        Vessels: {
+            Dock: { DockVessel: 'Fleet.Vessels.Dock.DockVessel' }
+        }
+    }
+} as const;
+```
+
+The levels are the slice location the proxies carry (a feature with sub-features, `Commercial.Packages`, is one level for each name), and the leaves are named by what the server reports. `isAvailable` and `reason` are members of every node on the client, so a level or part cannot be named like that; generation stops and says which. It is optional, and `--check` reports it out of date like the proxies. React clients pass it to `useAvailability`. See `Cratis.Arc.Availability.Tree`.
+
 ## The manifest
 
 `Cratis.Arc.Availability.Manifest.build/1` (and `to_json/1`) writes the `cratis-availability-manifest` file, version 1, that every Arc implementation shares; `decode/1` reads one, `decide/3` decides a part of it. The shared vectors of Cratis/Arc run in `test/cratis/arc/availability_conformance_test.exs` against pinned copies in `test/support/availability`.
