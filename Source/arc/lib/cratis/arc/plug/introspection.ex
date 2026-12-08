@@ -42,6 +42,9 @@ defmodule Cratis.Arc.Plug.Introspection do
       {"GET", "/.cratis/tenants"} ->
         catalog(conn, app, state, build: &tenants/2, per_user: true)
 
+      {"GET", "/.cratis/context"} ->
+        catalog(conn, app, state, build: &context/2, per_user: true)
+
       {"GET", "/.cratis/queries/ws"} ->
         hub(conn, app)
 
@@ -281,6 +284,27 @@ defmodule Cratis.Arc.Plug.Introspection do
     for provider <- state.users_providers,
         user <- provider.users(),
         do: Cratis.Arc.Identity.User.to_wire(user)
+  end
+
+  # How a development tool presents the selected tenant and user: the header that selects the tenant (`nil` when
+  # something else does), whether the headers below carry the identity, and the headers to add.
+  defp context(_state, config) do
+    context = Keyword.get(config, :development_context, [])
+
+    %{
+      "tenantHeader" => Cratis.Arc.Tenancy.header_name(config),
+      "replaceIdentityHeaders" => Keyword.get(context, :replace_identity_headers, false) == true,
+      "headers" =>
+        for header <- Keyword.get(context, :headers, []) do
+          header = Map.new(header)
+
+          %{
+            "name" => Map.fetch!(header, :name),
+            "value" => Map.get(header, :value, ""),
+            "description" => Map.get(header, :description, "")
+          }
+        end
+    }
   end
 
   defp tenants(state, _config) do

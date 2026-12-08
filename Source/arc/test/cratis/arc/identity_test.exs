@@ -128,6 +128,67 @@ defmodule Cratis.Arc.IdentityTest do
       assert get_resp_header(users.resp_body && users, "cache-control") == ["no-store, private"]
     end
 
+    test "the context names the tenant header and lists the headers a tool should send" do
+      configure(
+        introspection: :anonymous,
+        tenancy: [resolver: :header, header: "X-Tenant"],
+        development_context: [
+          replace_identity_headers: true,
+          headers: [
+            %{name: "x-client-id", value: "{user.id}", description: "The subject"},
+            [name: "x-org-id", value: "{user.claims.org_id}"]
+          ]
+        ]
+      )
+
+      response = conn(:get, "/.cratis/context") |> call()
+
+      assert Jason.decode!(response.resp_body) == %{
+               "tenantHeader" => "x-tenant",
+               "replaceIdentityHeaders" => true,
+               "headers" => [
+                 %{
+                   "name" => "x-client-id",
+                   "value" => "{user.id}",
+                   "description" => "The subject"
+                 },
+                 %{"name" => "x-org-id", "value" => "{user.claims.org_id}", "description" => ""}
+               ]
+             }
+
+      assert get_resp_header(response, "cache-control") == ["no-store, private"]
+    end
+
+    test "the context defaults to the header of the tenancy resolver and no headers" do
+      configure(introspection: :anonymous)
+
+      assert %{
+               "tenantHeader" => "x-cratis-tenant-id",
+               "replaceIdentityHeaders" => false,
+               "headers" => []
+             } =
+               conn(:get, "/.cratis/context")
+               |> call()
+               |> Map.fetch!(:resp_body)
+               |> Jason.decode!()
+    end
+
+    test "the context has no tenant header when something else selects the tenant" do
+      configure(introspection: :anonymous, tenancy: [resolver: :query])
+
+      assert %{"tenantHeader" => nil} =
+               conn(:get, "/.cratis/context")
+               |> call()
+               |> Map.fetch!(:resp_body)
+               |> Jason.decode!()
+    end
+
+    test "the context is not served when discovery is off" do
+      configure(introspection: false)
+
+      assert conn(:get, "/.cratis/context") |> call() |> Map.fetch!(:state) == :unset
+    end
+
     test "authentication failure remains terminal even for anonymous discovery" do
       configure(
         introspection: :anonymous,

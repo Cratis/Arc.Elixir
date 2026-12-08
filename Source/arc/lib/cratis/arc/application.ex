@@ -43,6 +43,11 @@ defmodule Cratis.Arc.Application do
       `:claim`, `:subdomain`, `:fixed`, `:development` or a module), `header`, `query_parameter`,
       `claim_type`, `base_domain` and `tenant_id`. A named tenant also selects the Chronicle
       namespace of every call made through the context
+    * `:development_context` - what a development tool such as Lens is told at `GET /.cratis/context`, besides the
+      tenant header (derived from `:tenancy`): `headers` (a list of `%{name:, value:, description:}`, headers to send
+      with the selected user and tenant, `value` may use variables such as `"{user.id}"`) and
+      `replace_identity_headers` (`true` when `headers` carry the identity, so the tool leaves out the Microsoft
+      ones). Default: no headers. See [Tenancy](Documentation/tenancy.md#development-context)
     * `:correlation_header` - default `"x-correlation-id"`
     * `:max_body_bytes` - request body limit; default `1_000_000`
     * `:introspection` - who may read the discovery routes (`/.cratis/commands`, `/.cratis/queries`,
