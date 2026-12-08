@@ -115,13 +115,56 @@ The availability routes are served only when `development_tools` of the availabi
 
 ## LiveView
 
+Declare what a page gates once, with `gate/2`, and read the answer in the template:
+
+```elixir
+defmodule MyAppWeb.VesselsLive do
+  use MyAppWeb, :live_view
+  use Cratis.Arc.LiveView, application: MyApp.Arc
+
+  gate "dock", MyApp.Fleet.Vessels.DockVessel
+  gate :history, {MyApp.Fleet.Vessels.Listing.Vessel, :observe_vessels}
+
+  def handle_event("dock", _params, socket), do: {:noreply, push_patch(socket, to: ~p"/vessels/dock")}
+end
+```
+
+```heex
+<.button :if={@available["dock"]} phx-click="dock" />
+<.button disabled={not @available["dock"]} phx-click="dock" />
+<section :if={@available[:history]}>...</section>
+```
+
+- The first argument names the gate; the second is a command module, `{read_model, query_name}`, or `level: path`, a module, feature, sub-feature or slice by the path of its names. A level is available when at least one part below it is, the same rule the client's availability tree uses, so a level that is gated or suspended is not. A path the application does not have raises, so a typo is not an answer.
+- **A string** names an event. While the part is not available to the caller the event is refused before your `handle_event/3`, so the handler does not check again. `@available["dock"]` tells the template.
+- **An atom** only fills `@available[name]`, for a section that has no event.
+- `@available` is decided after `mount/3` and when the params change (a page mounted at the router), and again whenever audiences or suspensions change, so a connected page shows and hides live. A page that is not mounted at the router calls `Cratis.Arc.LiveView.refresh_available/1` after `mount/3` assigns the tenant and the caller.
+
+`:if` removes the element, and `disabled` keeps it. Hiding and refusing the event are presentation; the command or query still refuses when it runs.
+
+For one-off checks, `Cratis.Arc.LiveView.available?/3` asks the same gate, and the function component still works:
+
 ```heex
 <Cratis.Arc.LiveView.Availability.available socket={@socket} version={@arc_availability} command={MyApp.Fleet.Vessels.DockVessel}>
   <button phx-click="dock">Dock</button>
 </Cratis.Arc.LiveView.Availability.available>
 ```
 
-The component asks the same gate (`Cratis.Arc.LiveView.available?/3`). Hiding is presentation; the server still refuses.
+## The availability tree
+
+Clients ask about a module, a feature, a sub-feature or a slice as well as about a command or query. The server lists only the parts that are not available, and a gate or suspension on a level closes every part below it, so a client derives a level from its parts: it is available when at least one part below it is. For that it needs the structure of the application. Pass `--availability-tree` to `mix arc.gen.proxies`, or set `arc: [availability_tree: "assets/src/arc/availability.ts"]` in `mix.exs`:
+
+```typescript
+export const availability = {
+    Fleet: {
+        Vessels: {
+            Dock: { DockVessel: 'Fleet.Vessels.Dock.DockVessel' }
+        }
+    }
+} as const;
+```
+
+The levels are the slice location the proxies carry (a feature with sub-features, `Commercial.Packages`, is one level for each name), and the leaves are named by what the server reports. `isAvailable` and `reason` are members of every node on the client, so a level or part cannot be named like that; generation stops and says which. It is optional, and `--check` reports it out of date like the proxies. React clients pass it to `useAvailability`. See `Cratis.Arc.Availability.Tree`.
 
 ## The manifest
 

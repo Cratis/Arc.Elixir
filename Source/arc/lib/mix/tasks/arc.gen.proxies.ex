@@ -17,6 +17,8 @@ defmodule Mix.Tasks.Arc.Gen.Proxies do
     * `--check` - write nothing; exit with an error when the proxies on disk are out of date.
       Use it in CI to keep committed proxies current.
     * `--no-remove-stale` - keep generated files of artifacts that no longer exist
+    * `--availability-tree` - also write the availability tree (see `Cratis.Arc.Availability.Tree`) to this file;
+      defaults to `arc: [availability_tree: ...]` in `mix.exs`. Not written when neither is given.
 
   See `Cratis.Arc.ProxyGenerator`.
   """
@@ -31,7 +33,8 @@ defmodule Mix.Tasks.Arc.Gen.Proxies do
     output: :string,
     layout: :string,
     check: :boolean,
-    remove_stale: :boolean
+    remove_stale: :boolean,
+    availability_tree: :string
   ]
 
   @impl Mix.Task
@@ -56,6 +59,7 @@ defmodule Mix.Tasks.Arc.Gen.Proxies do
       true ->
         Mix.Task.run("compile")
         generate(application, output, opts)
+        generate_tree(application, opts)
     end
   end
 
@@ -64,6 +68,28 @@ defmodule Mix.Tasks.Arc.Gen.Proxies do
       nil -> :namespace
       layout when is_atom(layout) -> layout
       layout -> String.to_existing_atom(layout)
+    end
+  end
+
+  defp generate_tree(application, opts) do
+    project = Mix.Project.config()[:arc] || []
+
+    if path = opts[:availability_tree] || project[:availability_tree] do
+      check? = Keyword.get(opts, :check, false)
+
+      case Cratis.Arc.Availability.Tree.write(application, path, dry_run: check?) do
+        {:ok, :stale} ->
+          Mix.raise("The availability tree is out of date. Run mix arc.gen.proxies.")
+
+        {:ok, :written} ->
+          Mix.shell().info("Availability tree written to #{path}.")
+
+        {:ok, :unchanged} ->
+          Mix.shell().info("Availability tree is up to date.")
+
+        {:error, messages} ->
+          Mix.raise(Enum.join(messages, "\n"))
+      end
     end
   end
 

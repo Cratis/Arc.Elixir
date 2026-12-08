@@ -294,7 +294,8 @@ defmodule Cratis.Arc.ProxyGenerator do
     end
   end
 
-  defp marked(source, body) do
+  @doc false
+  def marked(source, body) do
     hash = :crypto.hash(:sha256, body) |> Base.encode16()
     "#{@marker}. Source: #{source}. Hash: #{hash}\n" <> body
   end
