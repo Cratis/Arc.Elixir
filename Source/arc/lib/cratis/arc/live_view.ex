@@ -39,6 +39,32 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
     `principal: {Module, :function}` to `use Cratis.Arc.LiveView` to resolve it your own way; the
     function receives the socket and returns a `Cratis.Arc.Principal`.
 
+    ## Which tenant, and who, from the request
+
+    A LiveView gets the tenant and the forwarded identity the way an HTTP request does. The
+    application's configured `tenancy:` resolver and `authentication:` handlers run on the
+    headers of the request that opened the socket, and the result is assigned as `arc_tenant`
+    (so a command or query runs in that tenant's Chronicle namespace and database) and as the
+    caller when the request carried a trusted identity. This is how the Lens extension, an
+    ingress or a proxy selects a tenant and a user for a LiveView page, with no code in the page.
+
+    The endpoint must hand the headers to the socket:
+
+        socket "/live", Phoenix.LiveView.Socket,
+          websocket: [connect_info: [:x_headers, :uri, session: @session_options]]
+
+    Only `x-` headers reach a LiveView (Phoenix's `:x_headers`), which covers the default
+    `x-cratis-tenant-id` and the `x-ms-client-principal*` identity headers; a tenancy resolver on
+    another header sees nothing. Without `:x_headers` the tenant is the default one, exactly as
+    before. A page that sets `arc_tenant` itself (in `mount/3` or an earlier `on_mount`) wins over
+    the resolver. A forwarded identity wins over the `principal:` resolver, and exists only when
+    the application trusts forwarded identity headers (`trust_forwarded_identity_headers: true` or
+    signed forwarding), the same switch as for HTTP.
+
+    The disconnected (static) render of a page has only the headers of the document request.
+    Tools such as Lens put theirs on XHR and WebSocket requests, so the static render is for the
+    default tenant and the connected render, which loads the data again, is for the selected one.
+
     ## Observable queries
 
     `assign_observable/5` keeps an assign current. The subscription is a process that ends with the
@@ -70,10 +96,60 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
         |> assign(:arc_principal_resolver, principal)
         |> assign(:arc_subscriptions, %{})
         |> assign(:arc_availability, 0)
+        |> assign_request(application)
         |> attach_hook(:arc_query_results, :handle_info, &handle_info/2)
 
       watch_availability(socket, application)
       {:cont, socket}
+    end
+
+    # The tenant and the forwarded identity of the request that opened the socket, resolved by
+    # the application's own tenancy resolver and authentication handlers.
+    defp assign_request(socket, application) do
+      case request(socket, application) do
+        nil ->
+          socket
+
+        conn ->
+          config = Cratis.Arc.Application.state(application).config
+
+          forwarded =
+            case Cratis.Arc.Authentication.run(config[:authentication], conn) do
+              {:authenticated, %Cratis.Arc.Principal{} = principal} -> principal
+              _ -> nil
+            end
+
+          socket = assign(socket, :arc_forwarded_principal, forwarded)
+
+          if Map.has_key?(socket.assigns, :arc_tenant) do
+            socket
+          else
+            caller = forwarded || Cratis.Arc.Principal.anonymous()
+            assign(socket, :arc_tenant, Cratis.Arc.Tenancy.resolve(conn, caller, config))
+          end
+      end
+    end
+
+    # A connection carrying what the socket knows of the request: its `x-` headers and its URI.
+    defp request(socket, application) do
+      headers = connect_info(socket, :x_headers)
+      uri = connect_info(socket, :uri)
+
+      if is_list(headers) or match?(%URI{}, uri) do
+        %Plug.Conn{
+          req_headers:
+            Enum.map(List.wrap(headers), fn {name, value} -> {String.downcase(name), value} end),
+          host: (uri && uri.host) || "",
+          query_string: (uri && uri.query) || "",
+          private: %{arc_application: application}
+        }
+      end
+    end
+
+    defp connect_info(socket, key) do
+      if socket.private[:connect_info] != nil,
+        do: Phoenix.LiveView.get_connect_info(socket, key),
+        else: nil
     end
 
     # A connected LiveView re-renders what it hides when audiences or suspensions change.
@@ -140,9 +216,15 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
     end
 
     defp principal(socket) do
-      case socket.assigns[:arc_principal_resolver] do
-        {module, function} -> apply(module, function, [socket])
-        nil -> from_assigns(socket.assigns)
+      case socket.assigns[:arc_forwarded_principal] do
+        %Cratis.Arc.Principal{} = forwarded ->
+          forwarded
+
+        nil ->
+          case socket.assigns[:arc_principal_resolver] do
+            {module, function} -> apply(module, function, [socket])
+            nil -> from_assigns(socket.assigns)
+          end
       end
     end
 

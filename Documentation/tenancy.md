@@ -47,6 +47,39 @@ The result is `ctx.tenant`: a string, or `nil`. `nil`, an empty value and `"Defa
 ```
 - **Logging.** `:arc_tenant` is Logger metadata while an artifact runs.
 
+## Development context
+
+`GET /.cratis/context` tells a development tool such as Lens how to present the selected tenant and user, so the tool
+needs no knowledge of your setup:
+
+```json
+{ "tenantHeader": "x-cratis-tenant-id",
+  "replaceIdentityHeaders": false,
+  "headers": [ { "name": "x-client-id", "value": "{user.id}", "description": "The subject the gateway authenticated" } ] }
+```
+
+- `tenantHeader` is the header of the `:header` tenancy resolver, and `null` for every other resolver (query, claim,
+  subdomain, fixed or your own), where the tool cannot select a tenant by a header.
+- `headers` is what you list in `:development_context`. A value may use variables the tool fills from the selected user
+  and tenant (`{user.id}`, `{user.name}`, `{user.roles}`, `{user.claims.<type>}`, `{tenant.id}`, ...); a header it cannot
+  fill is left out. The developer can override each value in the tool.
+- `replaceIdentityHeaders: true` says `headers` carry the identity, so the tool does not send the Microsoft
+  `x-ms-client-principal*` headers. Use it when your authentication handler reads other headers.
+
+```elixir
+config :my_app, MyApp.Arc,
+  development_context: [
+    headers: [
+      %{name: "x-client-id", value: "{user.id}", description: "The subject the gateway authenticated"},
+      %{name: "x-user-name", value: "{user.name}"},
+      %{name: "x-org-id", value: "{user.claims.org_id}"}
+    ]
+  ]
+```
+
+The route follows `:introspection` like `/.cratis/users` and `/.cratis/tenants`, and is served only to tools: nothing
+reads it for a request.
+
 ## Develop with a tenant
 
 `/.cratis/tenants` lists the tenants a development tool such as Lens can offer, from your `Cratis.Arc.Identity.TenantsProvider`. It does not decide which tenant a request is for.

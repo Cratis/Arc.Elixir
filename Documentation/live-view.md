@@ -98,6 +98,19 @@ To resolve it your own way, give the function that takes the socket and returns 
 use Cratis.Arc.LiveView, application: MyApp.Arc, principal: {MyAppWeb.Auth, :arc_principal}
 ```
 
+## Tenant and identity from the request
+
+A LiveView takes its tenant and forwarded identity from the request that opened the socket, the way the HTTP host does, with no code in the page. The application's `tenancy:` resolver and `authentication:` handlers run on the request's headers: `x-cratis-tenant-id` selects the tenant (`arc_tenant`, which becomes the Chronicle namespace of every command and query the page runs), and a trusted `x-ms-client-principal*` identity becomes the caller, ahead of the `principal:` resolver. A forwarded identity exists only when the application trusts forwarded identity headers, the same switch as for HTTP, so a deployment that does not is unchanged.
+
+The endpoint hands the headers to the socket:
+
+```elixir
+socket "/live", Phoenix.LiveView.Socket,
+  websocket: [connect_info: [:x_headers, :uri, session: @session_options]]
+```
+
+Only `x-` headers reach a LiveView, and the tenant is read once when the socket connects. A page that assigns `arc_tenant` itself wins over the resolver. The static render has only the headers of the document request; tools such as Lens send theirs on XHR and WebSocket requests, so the connected render is the one in the selected tenant.
+
 ## Test it
 
 `Phoenix.LiveViewTest` works unchanged, with `Cratis.Arc.Test.Case` providing the in-memory kernel:
