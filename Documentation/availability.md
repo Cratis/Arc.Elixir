@@ -115,13 +115,40 @@ The availability routes are served only when `development_tools` of the availabi
 
 ## LiveView
 
+Declare what a page gates once, with `gate/2`, and read the answer in the template:
+
+```elixir
+defmodule MyAppWeb.VesselsLive do
+  use MyAppWeb, :live_view
+  use Cratis.Arc.LiveView, application: MyApp.Arc
+
+  gate "dock", MyApp.Fleet.Vessels.DockVessel
+  gate :history, {MyApp.Fleet.Vessels.Listing.Vessel, :observe_vessels}
+
+  def handle_event("dock", _params, socket), do: {:noreply, push_patch(socket, to: ~p"/vessels/dock")}
+end
+```
+
+```heex
+<.button :if={@available["dock"]} phx-click="dock" />
+<.button disabled={not @available["dock"]} phx-click="dock" />
+<section :if={@available[:history]}>...</section>
+```
+
+- The first argument names the gate; the second is a command module or `{read_model, query_name}`.
+- **A string** names an event. While the part is not available to the caller the event is refused before your `handle_event/3`, so the handler does not check again. `@available["dock"]` tells the template.
+- **An atom** only fills `@available[name]`, for a section that has no event.
+- `@available` is decided after `mount/3` and when the params change (a page mounted at the router), and again whenever audiences or suspensions change, so a connected page shows and hides live. A page that is not mounted at the router calls `Cratis.Arc.LiveView.refresh_available/1` after `mount/3` assigns the tenant and the caller.
+
+`:if` removes the element, and `disabled` keeps it. Hiding and refusing the event are presentation; the command or query still refuses when it runs.
+
+For one-off checks, `Cratis.Arc.LiveView.available?/3` asks the same gate, and the function component still works:
+
 ```heex
 <Cratis.Arc.LiveView.Availability.available socket={@socket} version={@arc_availability} command={MyApp.Fleet.Vessels.DockVessel}>
   <button phx-click="dock">Dock</button>
 </Cratis.Arc.LiveView.Availability.available>
 ```
-
-The component asks the same gate (`Cratis.Arc.LiveView.available?/3`). Hiding is presentation; the server still refuses.
 
 ## The manifest
 

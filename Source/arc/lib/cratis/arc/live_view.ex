@@ -58,11 +58,68 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
 
       quote do
         import Cratis.Arc.LiveView
-        on_mount({Cratis.Arc.LiveView, {:default, unquote(application), unquote(principal)}})
+        Module.register_attribute(__MODULE__, :arc_gates, accumulate: true)
+        @before_compile Cratis.Arc.LiveView
+
+        on_mount(
+          {Cratis.Arc.LiveView, {:default, unquote(application), unquote(principal), __MODULE__}}
+        )
+      end
+    end
+
+    @doc """
+    Gates a part of the page on availability, declared once for the whole LiveView.
+
+        gate "open-new", MyApp.Fleet.Packages.Registering.RegisterPackage
+        gate :history, {MyApp.Fleet.Packages.Listing.Package, :observe_packages}
+
+    The first argument names the gate; the second is a command module, or `{read_model, query_name}`.
+
+    A **string** is the name of a `phx-click` (or any other) event. The event is refused before your
+    `handle_event/3` runs while the part is not available to the caller, so a handler does not repeat the check, and the
+    answer is in `@available[name]` for the template. An **atom** only fills `@available[name]`.
+
+        <.button :if={@available["open-new"]} phx-click="open-new" />
+        <.button disabled={not @available["open-new"]} phx-click="open-new" />
+        <div :if={@available[:history]}>...</div>
+
+    `@available` is computed again when the page's params change and whenever audiences or suspensions change, so a
+    connected page shows and hides live. Hiding and refusing the event are presentation: the command or query still
+    decides when it runs.
+    """
+    defmacro gate(name, part) do
+      quote do
+        @arc_gates {unquote(name), unquote(part)}
       end
     end
 
     @doc false
+    defmacro __before_compile__(env) do
+      gates = env.module |> Module.get_attribute(:arc_gates) |> Enum.reverse()
+
+      quote do
+        @doc false
+        def __arc_gates__, do: unquote(Macro.escape(gates))
+      end
+    end
+
+    @doc false
+    def on_mount({:default, application, principal, module}, params, session, socket) do
+      {:cont, socket} = on_mount({:default, application, principal}, params, session, socket)
+
+      gates =
+        if function_exported?(module, :__arc_gates__, 0), do: module.__arc_gates__(), else: []
+
+      socket =
+        socket
+        |> assign(:arc_gates, gates)
+        |> assign(:available, %{})
+        |> attach_hook(:arc_gates_events, :handle_event, &gates_event/3)
+        |> watch_params()
+
+      {:cont, socket}
+    end
+
     def on_mount({:default, application, principal}, _params, _session, socket) do
       socket =
         socket
@@ -76,6 +133,37 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
       {:cont, socket}
     end
 
+    # A router-mounted page decides after mount/3, so the tenant and the caller it assigned there are known. A page
+    # that is not mounted at the router cannot hook the params: it calls `refresh_available/1` itself.
+    defp watch_params(%{router: nil} = socket), do: socket
+
+    defp watch_params(socket),
+      do: attach_hook(socket, :arc_gates_params, :handle_params, &gates_params/3)
+
+    defp gates_params(_params, _uri, socket), do: {:cont, refresh_available(socket)}
+
+    defp gates_event(event, _params, socket) do
+      case List.keyfind(socket.assigns.arc_gates, event, 0) do
+        {_name, part} -> if available?(socket, part), do: {:cont, socket}, else: {:halt, socket}
+        nil -> {:cont, socket}
+      end
+    end
+
+    @doc """
+    Decides `@available` again for the gates of the LiveView. A page mounted at the router gets this done after
+    `mount/3` and when its params change; call it yourself after `mount/3` assigns the tenant or the caller when the
+    page is not mounted at the router.
+    """
+    @spec refresh_available(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+    def refresh_available(%{assigns: %{arc_gates: []}} = socket), do: socket
+
+    def refresh_available(socket) do
+      available =
+        Map.new(socket.assigns.arc_gates, fn {name, part} -> {name, available?(socket, part)} end)
+
+      assign(socket, :available, available)
+    end
+
     # A connected LiveView re-renders what it hides when audiences or suspensions change.
     defp watch_availability(socket, application) do
       registry = Cratis.Arc.Notifier.registry(application)
@@ -86,8 +174,12 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
       end
     end
 
-    defp handle_info({:arc_notify, :arc_availability}, socket),
-      do: {:halt, assign(socket, :arc_availability, socket.assigns.arc_availability + 1)}
+    defp handle_info({:arc_notify, :arc_availability}, socket) do
+      socket = assign(socket, :arc_availability, socket.assigns.arc_availability + 1)
+
+      {:halt,
+       if(Map.has_key?(socket.assigns, :arc_gates), do: refresh_available(socket), else: socket)}
+    end
 
     defp handle_info({:arc_query_result, key, %QueryResult{} = result}, socket)
          when is_atom(key) do
