@@ -81,6 +81,17 @@ defmodule Cratis.Arc.Tenancy do
   end
 
   @doc """
+  The name of the header that selects the tenant, or `nil` when the configured resolver does not select it by a header
+  (a query, a claim, a subdomain, a fixed tenant or your own module). Development tools such as Lens send the
+  selected tenant under this name.
+  """
+  @spec header_name(keyword()) :: String.t() | nil
+  def header_name(config) do
+    options = options(config)
+    if options[:resolver] == :header, do: options[:header]
+  end
+
+  @doc """
   Resolves the tenant of a request with the configured resolver.
   """
   @spec resolve(Plug.Conn.t(), Principal.t(), keyword()) :: String.t() | nil

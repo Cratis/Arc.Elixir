@@ -92,6 +92,78 @@ defmodule Cratis.Arc.LiveViewTest do
     assert render(signed_in) =~ "Hello root"
   end
 
+  describe "the request's tenant and forwarded identity" do
+    @principal %{userId: "alice", userDetails: "Alice", userRoles: ["admin"], claims: []}
+               |> Jason.encode!()
+               |> Base.encode64()
+
+    defp configure_arc(options) do
+      previous = Application.get_env(:cratis_arc, ArcFixtures.App)
+      Application.put_env(:cratis_arc, ArcFixtures.App, Keyword.merge(previous, options))
+      Cratis.Arc.Application.refresh(ArcFixtures.App)
+
+      on_exit(fn ->
+        Application.put_env(:cratis_arc, ArcFixtures.App, previous)
+        Cratis.Arc.Application.refresh(ArcFixtures.App)
+      end)
+    end
+
+    defp with_tenant(conn, tenant),
+      do: Plug.Conn.put_req_header(conn, "x-cratis-tenant-id", tenant)
+
+    defp forwarded(conn) do
+      conn
+      |> Plug.Conn.put_req_header("x-ms-client-principal", @principal)
+      |> Plug.Conn.put_req_header("x-ms-client-principal-id", "alice")
+      |> Plug.Conn.put_req_header("x-ms-client-principal-name", "Alice")
+    end
+
+    test "a page runs in the tenant the x-cratis-tenant-id header selects" do
+      {:ok, view, html} = live(with_tenant(build_conn(), "acme"), "/authors")
+
+      assert html =~ ~s(id="tenant">&quot;acme&quot;)
+      assert render(view) =~ "&quot;acme&quot;"
+    end
+
+    test "a page without the header is in the default tenant" do
+      {:ok, _view, html} = live(build_conn(), "/authors")
+
+      assert html =~ ~s(id="tenant">nil)
+    end
+
+    test "a page that sets arc_tenant itself is not overridden by the resolver" do
+      socket = %Phoenix.LiveView.Socket{
+        assigns: %{__changed__: %{}, arc_tenant: "fixed"},
+        private: %{lifecycle: %Phoenix.LiveView.Lifecycle{}, live_temp: %{}}
+      }
+
+      {:cont, socket} =
+        Cratis.Arc.LiveView.on_mount({:default, ArcFixtures.App, nil}, %{}, %{}, socket)
+
+      assert socket.assigns.arc_tenant == "fixed"
+    end
+
+    test "a forwarded identity is the caller when the application trusts it" do
+      configure_arc(
+        authentication: [Cratis.Arc.Authentication.MicrosoftIdentityPlatform],
+        trust_forwarded_identity_headers: true
+      )
+
+      {:ok, view, html} = live(forwarded(build_conn()), "/authors")
+
+      assert html =~ ~s(id="caller">alice)
+      assert view |> element("#rename") |> render_click() =~ "previous-"
+    end
+
+    test "a forwarded identity is ignored when the application does not trust it" do
+      configure_arc(authentication: [Cratis.Arc.Authentication.MicrosoftIdentityPlatform])
+
+      {:ok, view, _html} = live(forwarded(build_conn()), "/authors")
+
+      assert view |> element("#rename") |> render_click() =~ "denied"
+    end
+  end
+
   defp eventually(fun, attempts \\ 40) do
     cond do
       fun.() -> true
