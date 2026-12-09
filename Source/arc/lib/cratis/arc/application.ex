@@ -60,6 +60,10 @@ defmodule Cratis.Arc.Application do
     * `:message_catalogs` - application message catalogs registered together at initialization
     * `:expose_exceptions` - include exception messages and stack traces in results; default
       `false`, which replaces them with a generic message (the detail is always logged)
+    * `:claims_transformations` - `Cratis.Arc.ClaimsTransformation` modules, run in order on the authenticated
+      principal; default `[]`
+    * `:roles_providers` - `Cratis.Arc.RolesProvider` modules whose roles are added to the principal's after the
+      transformations; default `[]`
     * `:identity_details` - the `Cratis.Arc.Identity.Provider` module to use; by default the single
       provider found in `:otp_app`. Without a provider `/.cratis/me` is not served
     * `:trust_forwarded_identity_headers` - let `Cratis.Arc.Authentication.MicrosoftIdentityPlatform` accept the
@@ -108,6 +112,8 @@ defmodule Cratis.Arc.Application do
       display_names: :pascal_case,
       chronicle: [],
       authentication: [Cratis.Arc.Authentication.FromAssigns],
+      claims_transformations: [],
+      roles_providers: [],
       policies: [],
       filters: [],
       tenant_header: "x-cratis-tenant-id",

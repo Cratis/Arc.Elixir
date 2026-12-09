@@ -205,7 +205,7 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
           config = Cratis.Arc.Application.state(application).config
 
           forwarded =
-            case Cratis.Arc.Authentication.run(config[:authentication], conn) do
+            case Cratis.Arc.Authentication.authenticate(conn, config) do
               {:authenticated, %Cratis.Arc.Principal{} = principal} -> principal
               _ -> nil
             end

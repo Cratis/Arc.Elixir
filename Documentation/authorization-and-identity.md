@@ -79,6 +79,50 @@ end
 
 The Phoenix sample's `Library.Web.DevAuth` is a demo sign-in built the same way; it is for demonstration, not production.
 
+### Add what the application knows
+
+Handlers do not combine: the first one that recognizes the request decides who the caller is, and the others never run. What your application knows about that caller (the roles it grants, a tenant, a claim derived from another) is added afterwards, whichever handler authenticated them. There are two ways, and both run once per request after authentication, never for an anonymous caller.
+
+A **roles provider** returns roles from your own source. Arc adds them to the roles the principal already has, without duplicates, so nothing the credential said is removed.
+
+```elixir
+defmodule MyApp.Roles do
+  @behaviour Cratis.Arc.RolesProvider
+
+  @impl true
+  def roles(principal, _conn), do: {:ok, MyApp.Access.roles_of(principal.id)}
+end
+```
+
+A **claims transformation** returns the whole principal, for anything that is more than roles. It is the counterpart of ASP.NET Core's `IClaimsTransformation`.
+
+```elixir
+defmodule MyApp.Claims do
+  @behaviour Cratis.Arc.ClaimsTransformation
+
+  @impl true
+  def transform(principal, _conn),
+    do: {:ok, %{principal | claims: Map.put(principal.claims, "department", MyApp.Directory.department(principal.id))}}
+end
+```
+
+```elixir
+config :my_app, MyApp.Arc,
+  claims_transformations: [MyApp.Claims],
+  roles_providers: [MyApp.Roles]
+```
+
+| Option | Runs | Each receives |
+| --- | --- | --- |
+| `claims_transformations:` | first, in order | the principal the handler built, then what the one before returned |
+| `roles_providers:` | after the transformations, in order | the principal with the roles the providers before added |
+
+Both return `{:ok, ...}`, or `{:error, reason}` when they cannot answer. Arc then refuses the request as not authenticated (401) and logs the reason, rather than continuing with fewer roles than the caller has. Raising is a 500, as anywhere in your code.
+
+Arc runs them once per request and caches nothing. Read from a source that is cheap to ask, such as a read model or an in-memory projection, and let that source decide how fresh its answer is.
+
+In a LiveView they run once, when the socket mounts, on the request that opened it, so the roles are those of that moment. A principal your own `principal:` resolver returns is yours and is not transformed. The identity endpoint, `authorize roles:` and policies all read the transformed principal.
+
 ## Identity for the frontend
 
 Authentication establishes who is calling. Identity is what the UI shows about them: name, roles and application-specific details. The React packages read it from `GET /.cratis/me`, and LiveView reads the same data in process.

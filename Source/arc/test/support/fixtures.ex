@@ -222,3 +222,19 @@ defmodule ArcShapes.App do
     otp_app: :cratis_arc,
     artifacts: [ArcShapes.Shapes.Drawings]
 end
+
+defmodule ArcFixtures.Roles.GrantsEditor do
+  @moduledoc false
+  @behaviour Cratis.Arc.RolesProvider
+
+  @impl true
+  def roles(_principal, _conn), do: {:ok, ["editor"]}
+end
+
+defmodule ArcFixtures.Roles.Unavailable do
+  @moduledoc false
+  @behaviour Cratis.Arc.RolesProvider
+
+  @impl true
+  def roles(_principal, _conn), do: {:error, :unavailable}
+end

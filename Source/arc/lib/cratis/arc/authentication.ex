@@ -13,6 +13,10 @@ defmodule Cratis.Arc.Authentication do
     * `:anonymous` - this handler did not recognize the request; the next one tries. Anonymous
       is the final outcome only when no handler recognized the request.
 
+  Handlers do not combine: one decides who the caller is. What the application adds to that caller (roles
+  from its own store, claims) is a `Cratis.Arc.ClaimsTransformation` or a `Cratis.Arc.RolesProvider`, which run
+  after a handler authenticated the request.
+
   Arc does not authenticate users itself. The default handler, `Cratis.Arc.Authentication.FromAssigns`,
   reads a principal your own plug assigned, so `phx.gen.auth`, token plugs and reverse proxies
   keep working unchanged.
@@ -20,6 +24,22 @@ defmodule Cratis.Arc.Authentication do
 
   @callback authenticate(Plug.Conn.t()) ::
               {:authenticated, Cratis.Arc.Principal.t()} | :failed | :anonymous
+
+  @doc false
+  @spec authenticate(Plug.Conn.t(), keyword()) ::
+          {:authenticated, Cratis.Arc.Principal.t()} | :failed | :anonymous
+  def authenticate(conn, config) do
+    case run(config[:authentication], conn) do
+      {:authenticated, %Cratis.Arc.Principal{} = principal} ->
+        case Cratis.Arc.ClaimsTransformation.transform_principal(principal, conn, config) do
+          {:ok, transformed} -> {:authenticated, transformed}
+          :failed -> :failed
+        end
+
+      other ->
+        other
+    end
+  end
 
   @doc false
   @spec run([module()], Plug.Conn.t()) ::
