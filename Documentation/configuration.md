@@ -24,6 +24,8 @@ config :my_app, MyApp.Arc, introspection: :authenticated
 | `segments_to_skip` | `1` | Leading module-name segments dropped from routes, slice locations and proxy folders |
 | `chronicle` | `[]` | Options passed to every Chronicle call, for example `[client: MyApp.Chronicle]` |
 | `authentication` | `[Cratis.Arc.Authentication.FromAssigns]` | `Cratis.Arc.Authentication` handlers, in order |
+| `claims_transformations` | `[]` | `Cratis.Arc.ClaimsTransformation` modules, run in order on the authenticated principal. See [Add what the application knows](authorization-and-identity.md#add-what-the-application-knows) |
+| `roles_providers` | `[]` | `Cratis.Arc.RolesProvider` modules whose roles are added to the principal's, after the transformations |
 | `policies` | `[]` | `[name: PolicyModule]` for `Cratis.Arc.Policy` |
 | `identity_details` | the single `Cratis.Arc.Identity.Provider` found | The identity provider to use. Without one, `/.cratis/me` is not served |
 | `trust_forwarded_identity_headers` | `false` | Let `Cratis.Arc.Authentication.MicrosoftIdentityPlatform` accept the `x-ms-client-principal*` headers. Unsigned, only behind an authenticating ingress; required for the two options below |

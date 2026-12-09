@@ -155,6 +155,31 @@ defmodule Cratis.Arc.LiveViewTest do
       assert view |> element("#rename") |> render_click() =~ "previous-"
     end
 
+    test "a roles provider adds its roles to the forwarded identity when the socket mounts" do
+      configure_arc(
+        authentication: [Cratis.Arc.Authentication.MicrosoftIdentityPlatform],
+        trust_forwarded_identity_headers: true,
+        roles_providers: [ArcFixtures.Roles.GrantsEditor]
+      )
+
+      {:ok, view, _html} = live(forwarded(build_conn()), "/authors")
+
+      assert %Cratis.Arc.Principal{id: "alice", roles: ["admin", "editor"]} =
+               :sys.get_state(view.pid).socket.assigns.arc_forwarded_principal
+    end
+
+    test "a roles provider that cannot answer leaves the socket without a forwarded identity" do
+      configure_arc(
+        authentication: [Cratis.Arc.Authentication.MicrosoftIdentityPlatform],
+        trust_forwarded_identity_headers: true,
+        roles_providers: [ArcFixtures.Roles.Unavailable]
+      )
+
+      {:ok, view, _html} = live(forwarded(build_conn()), "/authors")
+
+      assert :sys.get_state(view.pid).socket.assigns.arc_forwarded_principal == nil
+    end
+
     test "a forwarded identity is ignored when the application does not trust it" do
       configure_arc(authentication: [Cratis.Arc.Authentication.MicrosoftIdentityPlatform])
 

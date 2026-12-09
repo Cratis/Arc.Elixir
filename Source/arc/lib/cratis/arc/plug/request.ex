@@ -25,7 +25,7 @@ defmodule Cratis.Arc.Plug.Request do
 
     conn = Plug.Conn.put_private(conn, :arc_application, app)
 
-    case Authentication.run(config[:authentication], conn) do
+    case Authentication.authenticate(conn, config) do
       :failed ->
         {:unauthenticated, conn}
 
