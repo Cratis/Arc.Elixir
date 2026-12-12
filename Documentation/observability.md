@@ -19,11 +19,12 @@ While a command or query runs, these keys are set on the process:
 | --- | --- |
 | `:arc_correlation_id` | The correlation id |
 | `:arc_tenant` | The tenant header value, or `nil` |
+| `:arc_rehearsal` | The [rehearsal](rehearsals.md) the request runs in, or `nil` for production |
 
 Add them to your formatter to see them:
 
 ```elixir
-config :logger, :default_formatter, metadata: [:arc_correlation_id, :arc_tenant]
+config :logger, :default_formatter, metadata: [:arc_correlation_id, :arc_tenant, :arc_rehearsal]
 ```
 
 ## Telemetry
@@ -32,8 +33,10 @@ Arc wraps each run in a `:telemetry.span/3`.
 
 | Event | Metadata |
 | --- | --- |
-| `[:arc, :command, :start]`, `[:arc, :command, :stop]` | `command` (module), `correlation_id`; `stop` adds `success?` |
-| `[:arc, :query, :start]`, `[:arc, :query, :stop]` | `read_model` (module), `query` (name), `correlation_id`; `stop` adds `success?` |
+| `[:arc, :command, :start]`, `[:arc, :command, :stop]` | `command` (module), `correlation_id`, `rehearsal`; `stop` adds `success?` |
+| `[:arc, :query, :start]`, `[:arc, :query, :stop]` | `read_model` (module), `query` (name), `correlation_id`, `rehearsal`; `stop` adds `success?` |
+| `[:cratis, :arc, :request, :admitted]` | `tenant`, `rehearsal`, `elevated?` (a rehearsal or availability overrides) for every request Arc admits |
+| `[:cratis, :arc, :audit]` | `action`, `event_id` and the `record` of an [audited switching action](rehearsals.md#auditing-switching) |
 
 `stop` carries the usual `duration` measurement. A failed run is still a `stop` with `success?: false`; the failure is in the result, not an exception. A handler that raises is caught, logged with the stack trace and the correlation id, and returned as an exception result.
 
@@ -47,6 +50,8 @@ Arc wraps each run in a `:telemetry.span/3`.
   nil
 )
 ```
+
+When the application has `opentelemetry_api`, every admitted request also tags the current span with `cratis.tenant`, `cratis.rehearsal` and `cratis.selection.elevated`, and each audited action adds a `cratis.audit` span event. Without an OpenTelemetry SDK these calls do nothing.
 
 Chronicle emits its own telemetry and OpenTelemetry spans for the appends Arc makes; see the Chronicle client's observability documentation.
 

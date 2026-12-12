@@ -35,6 +35,11 @@ config :my_app, MyApp.Arc, introspection: :authenticated
 | `tenancy` | `[]` (the header resolver) | How the tenant is resolved: `resolver:` (`:header`, `:query`, `:claim`, `:subdomain`, `:fixed`, `:development` or a module), `header:`, `query_parameter:`, `claim_type:`, `base_domain:` and `tenant_id:`. See [Tenancy](tenancy.md) |
 | `filters` | `[]` | `Cratis.Arc.Filter` modules: cross-cutting rules that run for every command and query |
 | `availability` | not set | `[definition:, audience_source:, suspension_source:, pubsub:]`, see [Availability](availability.md) |
+| `rehearsals` | `[]` | The declared rehearsals, `[[name:, description:, grants:, suspends:]]`, see [Rehearsals](rehearsals.md) |
+| `switching` | `[]` (everything off) | What callers may switch: `allow_tenant_switching:`, `allow_rehearsal_switching:`, `rehearsal_roles:`, `override_permission:`, `override_roles:` and `policy:`. See [Switching settings](rehearsals.md#switching-settings) |
+| `development_host` | `:auto` | Whether this is a development host, where a rehearsal and availability overrides are accepted as sent: `:auto` (under Mix in `:dev`, never in a release), `true` or `false` |
+| `rehearsal_configuration` | `[]` | Configuration keys of the OTP application that integrations read per rehearsal, reported at startup when a rehearsal has none of its own. See [Configuration per rehearsal](rehearsals.md#configuration-per-rehearsal) |
+| `audit` | `Cratis.Arc.Audit.Logging` | The `Cratis.Arc.Audit` module that records switching. See [Auditing switching](rehearsals.md#auditing-switching) |
 | `localization` | not set | UI language policy; see [Localization](localization.md) |
 | `message_catalogs` | `[]` | Application message catalogs registered at startup; see [Localization](localization.md) |
 | `mongodb` | none | The MongoDB options of `cratis_arc_mongodb`, see [MongoDB](mongodb.md) |

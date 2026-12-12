@@ -97,21 +97,62 @@ An observable query that lists what is not available to the caller:
 
 It emits the current answer, and again whenever audiences or suspensions change. `?part=<name>&arguments=<json>` asks about one part and the data it is about. Generated proxies carry `static readonly part`, so a client knows what to ask about. A decision that cannot be made is a retryable error for the query, never a list.
 
-## Exploring availability while developing
+## Rehearsal presets and availability overrides
 
-A tool such as Lens can switch availability live. In development, the application serves three routes, the same as Arc for .NET:
+What a request sees is layered, and each layer is applied on top of the one before:
 
-- `GET /.cratis/structure` answers the modules, features, sub-features and slices, each with a `path` of its names joined by `/`, and the commands and read models of each slice. It does not need availability.
-- `GET /.cratis/availability/model` answers the audiences and blocks of the definition and the overrides in force.
-- `POST /.cratis/availability/overrides` replaces the overrides:
+1. The gates and the grants the caller really holds.
+2. The preset of the [rehearsal](rehearsals.md) the request runs in: the audiences it grants and the parts it suspends.
+3. The availability overrides the caller sends with the request.
 
-```json
-{ "enabledAudiences": ["Preview"], "disabledAudiences": ["Plus"], "enabledPaths": ["Fleet/Billing"], "disabledPaths": ["Fleet/Vessels/Dock"] }
+Suspensions are never overridable. A part suspended by the suspension source or by the rehearsal preset stays suspended whatever the overrides say. Sources can also grant and suspend for one rehearsal: the audience source gets the rehearsal in the subject (`%{tenant:, user:, rehearsal:, application:}`), and a suspension source may implement `suspended_in/1`, which gets the rehearsal's name. `Cratis.Arc.Availability.Memory` does both:
+
+```elixir
+Cratis.Arc.Availability.Memory.grant({:rehearsal, "Staging"}, "Preview")
+Cratis.Arc.Availability.Memory.suspend_in("Staging", "Payments/Settlement")
 ```
 
-An enabled audience is held by every caller, a disabled one by none (disabled wins). An enabled path is available whatever its gates say, a disabled one is not available (disabled wins), and a path covers everything beneath it by whole segments. A change tells the open `/.cratis/availability` sessions, so clients decide again. The overrides apply to the whole application.
+Overrides belong to one caller and travel with every request in the `x-cratis-availability-overrides` header. Arc never keeps them and they never change what anyone else sees. How far they may change anything is the caller's override permission:
 
-The availability routes are served only when `development_tools` of the availability configuration allows it: `:auto` (default) under Mix in `:dev`, `true` or `false` otherwise. Everywhere else they are not served and the overrides are never applied. They follow the `:introspection` setting like the catalogs.
+| Permission | Effect |
+| --- | --- |
+| `none` | Overrides are dropped |
+| `narrow` | Audiences and parts can be switched off, never on |
+| `widen` | Audiences and parts can be switched on and off |
+
+On a development host a caller may widen. Elsewhere the [switching settings](rehearsals.md#switching-settings) decide, and behind AuthProxy the permission AuthProxy confirmed and signed. Overrides that cannot be decoded, are encoded against another manifest version, or exceed the permission are dropped and logged; they never fail the request.
+
+### The override encoding
+
+Overrides are encoded against the entries of the application, which `GET /.cratis/availability/model` reports with their version:
+
+```json
+{
+  "manifestVersion": "69cd5d8b63aa83f5",
+  "entries": ["audience:Plus", "audience:Preview", "part:Fleet", "part:Fleet/Billing"]
+}
+```
+
+The entries are the declared audiences sorted ordinal and prefixed `audience:`, followed by every module, feature and slice path sorted ordinal and prefixed `part:`. The version is the first 16 lowercase hexadecimal characters of the SHA-256 of the entries joined by a line feed, encoded as UTF-8.
+
+The header value is `v1.<manifestVersion>.<bits>`. Every entry gets two bits in entry order, packed least significant bit first into bytes: `00` none, `01` on, `10` off, `11` reserved. The bytes are base64url encoded without padding, and trailing zero bytes may be left out. Switching `Plus` on and `Fleet/Billing` off for the entries above gives the byte `0x81`:
+
+```text
+x-cratis-availability-overrides: v1.69cd5d8b63aa83f5.gQ
+```
+
+A path covers everything beneath it, and off wins over on. `Cratis.Arc.Availability.Overrides` encodes and decodes the text, for a client written in Elixir or a spec.
+
+## Exploring availability while developing
+
+A tool such as Lens reads the shape and the declarations of the application from two discovery routes, the same as Arc for .NET, and switches availability for its own requests by sending overrides:
+
+- `GET /.cratis/structure` answers the modules, features, sub-features and slices, each with a `path` of its names joined by `/`, and the commands and read models of each slice. It does not need availability.
+- `GET /.cratis/availability/model` answers the audiences and blocks of the definition, `manifestVersion` and `entries`, which overrides are encoded against, and the overrides of the request as far as the caller may apply them.
+
+Both follow the `:introspection` setting like the catalogs. The model is served when the application configured availability.
+
+Earlier versions switched overrides for the whole application with `POST /.cratis/availability/overrides` and the `development_tools` option. They are gone: send the overrides with each request instead.
 
 ## LiveView
 

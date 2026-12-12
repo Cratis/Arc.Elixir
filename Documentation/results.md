@@ -71,7 +71,7 @@ An authentication handler that fails the request answers 401 before any envelope
 
 ## Identity
 
-`GET /.cratis/me` has its own shape: `{id, name, isAuthenticated, isAuthorized, roles, details}`, with empty 401 and 403 responses. See [Authorization and identity](authorization-and-identity.md#identity-for-the-frontend).
+`GET /.cratis/me` has its own shape: `{id, name, isAuthenticated, isAuthorized, roles, details, rehearsal, switching}`, with empty 401 and 403 responses. See [Authorization and identity](authorization-and-identity.md#identity-for-the-frontend).
 
 ## Next steps
 
