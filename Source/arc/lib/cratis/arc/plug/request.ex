@@ -5,18 +5,22 @@ defmodule Cratis.Arc.Plug.Request do
   @moduledoc false
 
   # Builds the Arc context for an HTTP request or a WebSocket handshake: correlation, tenant,
-  # severity tolerance and the authenticated principal.
+  # severity tolerance, the authenticated principal and the rehearsal it runs in. A request asking for a
+  # rehearsal it may not use is answered `403 Forbidden` here and comes back as `{:refused, conn}`, halted.
 
   import Plug.Conn
 
   alias Cratis.Arc.{Authentication, Context, Localization, Principal}
   alias Cratis.Arc.Plug.Localization, as: RequestLocalization
+  alias Cratis.Arc.Rehearsals.{Admission, Proof}
 
   @uuid ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/
   @max_allowed_severity 2
 
   @spec build(Plug.Conn.t(), module()) ::
-          {:ok, Plug.Conn.t(), Context.t()} | {:unauthenticated, Plug.Conn.t()}
+          {:ok, Plug.Conn.t(), Context.t()}
+          | {:unauthenticated, Plug.Conn.t()}
+          | {:refused, Plug.Conn.t()}
   def build(conn, app) do
     %{config: config, localization: localization} = Cratis.Arc.Application.state(app)
     conn = RequestLocalization.prepare(conn, localization)
@@ -25,7 +29,11 @@ defmodule Cratis.Arc.Plug.Request do
 
     conn = Plug.Conn.put_private(conn, :arc_application, app)
 
-    case Authentication.authenticate(conn, config) do
+    Proof.clear()
+    auth = Authentication.authenticate(conn, config)
+    proof = Proof.take()
+
+    case auth do
       :failed ->
         {:unauthenticated, conn}
 
@@ -36,17 +44,33 @@ defmodule Cratis.Arc.Plug.Request do
             :anonymous -> Principal.anonymous()
           end
 
-        ctx =
-          Cratis.Arc.context(app,
-            principal: principal,
-            ui_language: Localization.ui_language(conn),
-            tenant: Cratis.Arc.Tenancy.resolve(conn, principal, config),
-            correlation_id: correlation,
-            allowed_severity: allowed_severity(conn)
-          )
+        tenant = Cratis.Arc.Tenancy.resolve(conn, principal, config)
 
-        {:ok, conn, ctx}
+        case Admission.admit(conn, app, principal, tenant, proof) do
+          {:ok, rehearsal} ->
+            ctx =
+              Cratis.Arc.context(app,
+                principal: principal,
+                ui_language: Localization.ui_language(conn),
+                tenant: tenant,
+                rehearsal: rehearsal,
+                correlation_id: correlation,
+                allowed_severity: allowed_severity(conn)
+              )
+
+            {:ok, conn, ctx}
+
+          {:refused, _refusal} ->
+            {:refused, forbidden(conn)}
+        end
     end
+  end
+
+  defp forbidden(conn) do
+    conn
+    |> put_resp_content_type("text/plain")
+    |> send_resp(403, "Forbidden")
+    |> halt()
   end
 
   defp correlation_id(conn, header) do

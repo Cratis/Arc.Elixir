@@ -10,8 +10,9 @@ defmodule Cratis.Arc.Pipeline do
 
   Telemetry events are emitted around each run:
 
-    * `[:arc, :command, :start | :stop]` with `%{command: module, correlation_id: id}` (stop adds `success?`)
-    * `[:arc, :query, :start | :stop]` with `%{read_model: module, query: name, correlation_id: id}`
+    * `[:arc, :command, :start | :stop]` with `%{command: module, correlation_id: id, rehearsal: name}` (stop adds
+      `success?`; `rehearsal` is `nil` in production)
+    * `[:arc, :query, :start | :stop]` with `%{read_model: module, query: name, correlation_id: id, rehearsal: name}`
   """
 
   require Logger
@@ -32,7 +33,11 @@ defmodule Cratis.Arc.Pipeline do
   """
   @spec execute_command(module(), map() | struct(), Context.t(), keyword()) :: CommandResult.t()
   def execute_command(command_module, input, %Context{} = ctx, opts \\ []) do
-    meta = %{command: command_module, correlation_id: ctx.correlation_id}
+    meta = %{
+      command: command_module,
+      correlation_id: ctx.correlation_id,
+      rehearsal: Cratis.Arc.Rehearsals.name(ctx)
+    }
 
     :telemetry.span([:arc, :command], meta, fn ->
       result = run_command(command_module, input, ctx, opts)
@@ -212,7 +217,12 @@ defmodule Cratis.Arc.Pipeline do
   @spec execute_query(Cratis.Arc.Descriptor.t(), Query.t(), map(), Context.t(), keyword()) ::
           QueryResult.t()
   def execute_query(descriptor, %Query{} = query, args, %Context{} = ctx, opts \\ []) do
-    meta = %{read_model: descriptor.module, query: query.name, correlation_id: ctx.correlation_id}
+    meta = %{
+      read_model: descriptor.module,
+      query: query.name,
+      correlation_id: ctx.correlation_id,
+      rehearsal: Cratis.Arc.Rehearsals.name(ctx)
+    }
 
     :telemetry.span([:arc, :query], meta, fn ->
       result = run_query(descriptor, query, args, ctx, opts)
@@ -403,7 +413,12 @@ defmodule Cratis.Arc.Pipeline do
 
   defp with_logger_metadata(ctx, fun) do
     previous = Logger.metadata()
-    Logger.metadata(arc_correlation_id: ctx.correlation_id, arc_tenant: ctx.tenant)
+
+    Logger.metadata(
+      arc_correlation_id: ctx.correlation_id,
+      arc_tenant: ctx.tenant,
+      arc_rehearsal: Cratis.Arc.Rehearsals.name(ctx)
+    )
 
     try do
       fun.()

@@ -35,6 +35,14 @@ defmodule Cratis.Arc.Availability do
 
   Words: audiences are *granted* and *withdrawn*; parts are *suspended* and *resumed*.
 
+  ## Rehearsals and overrides
+
+  What a request sees is layered: the gates and the grants the caller really holds, then the preset of the
+  [rehearsal](`Cratis.Arc.Rehearsals`) it runs in (the audiences it grants, the parts it suspends), then the
+  availability overrides the caller sends with the request (`Cratis.Arc.Availability.Overrides`). A suspension
+  is never overridable, whether real or in the preset. Sources can grant and suspend for one rehearsal: the
+  audience source gets the `:rehearsal` of the subject, and a suspension source may implement `suspended_in/1`.
+
   ## Sources
 
     * `Cratis.Arc.Availability.AudienceSource` - who holds which audience (tenant and user are given)
@@ -45,7 +53,7 @@ defmodule Cratis.Arc.Availability do
   `/.cratis/availability` decide again, on every node when `:pubsub` is configured.
   """
 
-  alias Cratis.Arc.Availability.{Development, Engine, Paths}
+  alias Cratis.Arc.Availability.{Engine, Overrides, Paths}
   alias Cratis.Arc.Context
 
   @topic :arc_availability
@@ -114,7 +122,9 @@ defmodule Cratis.Arc.Availability do
       definition: definition,
       parts: Map.new(parts, &{&1.key, &1}),
       list: Enum.sort_by(parts, & &1.name),
-      conditions: conditions(definition, parts)
+      conditions: conditions(definition, parts),
+      overrides_manifest:
+        Overrides.manifest_of(Enum.map(definition.audiences, & &1["name"]), parts)
     }
   end
 
@@ -235,34 +245,49 @@ defmodule Cratis.Arc.Availability do
 
     with %{parts: parts} <- state[:availability],
          %{} = part <- parts[key] do
-      case Development.switch(Development.current(app), part) do
-        :off ->
-          {:denied, "NotAvailable"}
-
-        :on ->
-          :ok
-
-        :none ->
-          if decidable?(state, part), do: decide(app, ctx, state, part, arguments), else: :ok
-      end
+      layers = layers(ctx)
+      if decidable?(state, part, layers), do: decide(app, ctx, state, part, arguments), else: :ok
     else
       _ -> :ok
     end
   end
 
-  # A part nothing gates, with nothing suspendable, never reaches a source.
-  defp decidable?(state, part),
-    do: part.gates != [] or state.config[:availability][:suspension_source] != nil
+  # A part nothing gates, with nothing suspendable and nothing layered on it, never reaches a source.
+  defp decidable?(state, part, layers) do
+    part.gates != [] or state.config[:availability][:suspension_source] != nil or
+      layers.rehearsal != nil or not Overrides.empty?(layers.overrides)
+  end
 
+  # What is layered on the gates and the real grants for the context: the preset of its rehearsal, then the
+  # overrides the caller may apply.
+  defp layers(ctx) do
+    current = Cratis.Arc.Rehearsals.current(ctx)
+    %{rehearsal: current.rehearsal, overrides: current.availability}
+  end
+
+  # A suspension is decided first, before any override and any gate: neither a real suspension nor one in the
+  # rehearsal preset can be overridden. What the caller switched for its own request comes next, whatever the
+  # gates say, and the gates last.
   defp decide(app, ctx, state, part, arguments) do
-    case Engine.decide(part, environment(app, ctx, state, arguments)) do
-      {:ok, decision} -> verdict(part, decision)
-      {:error, reason} -> {:error, reason}
-    end
+    env = environment(app, ctx, state, arguments)
+
+    if Engine.suspended?(part, env.suspended),
+      do: {:denied, "Suspended"},
+      else: switched(part, env, Overrides.switch(env.layers.overrides, part))
   rescue
     exception -> {:error, exception}
   catch
     {:availability_failure, reason} -> {:error, reason}
+  end
+
+  defp switched(_part, _env, :off), do: {:denied, "NotAvailable"}
+  defp switched(_part, _env, :on), do: :ok
+
+  defp switched(part, env, :none) do
+    case Engine.decide(part, env) do
+      {:ok, decision} -> verdict(part, decision)
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   defp verdict(_part, :available), do: :ok
@@ -278,18 +303,7 @@ defmodule Cratis.Arc.Availability do
   def environment(app, ctx, state, arguments) do
     config = state.config[:availability]
     availability = state.availability
-
-    suspended =
-      case config[:suspension_source] do
-        nil ->
-          []
-
-        source ->
-          case source.suspended() do
-            {:ok, paths} -> paths
-            {:error, reason} -> throw({:availability_failure, reason})
-          end
-      end
+    layers = layers(ctx)
 
     values =
       Map.new(availability.definition.values, fn %{name: name, provider: provider} ->
@@ -298,13 +312,37 @@ defmodule Cratis.Arc.Availability do
 
     %{
       ambient: ambient(ctx, arguments),
-      audiences: fn -> audiences(app, config, availability, ctx) end,
+      audiences: fn -> audiences(app, config, availability, ctx, layers) end,
       values: values,
       blocks: Map.new(availability.definition.blocks, &{&1["name"], &1["gate"]}),
       conditions: availability.conditions,
-      suspended: suspended
+      suspended: suspended(config[:suspension_source], layers.rehearsal),
+      layers: layers
     }
   end
+
+  defp suspended(source, rehearsal) do
+    preset = if rehearsal, do: rehearsal.suspends, else: []
+
+    from_source =
+      case source do
+        nil -> []
+        source -> paths(source.suspended()) ++ suspended_in(source, rehearsal)
+      end
+
+    from_source ++ preset
+  end
+
+  defp suspended_in(_source, nil), do: []
+
+  defp suspended_in(source, rehearsal) do
+    if Code.ensure_loaded?(source) and function_exported?(source, :suspended_in, 1),
+      do: paths(source.suspended_in(rehearsal.name)),
+      else: []
+  end
+
+  defp paths({:ok, paths}), do: paths
+  defp paths({:error, reason}), do: throw({:availability_failure, reason})
 
   defp provider_fun(fun) when is_function(fun, 1), do: fun
   defp provider_fun(module) when is_atom(module), do: &module.value/1
@@ -327,24 +365,36 @@ defmodule Cratis.Arc.Availability do
 
   defp wire_arguments(_other), do: %{}
 
-  defp audiences(app, config, availability, ctx) do
+  # What the caller really holds, plus the audiences the rehearsal preset grants, plus the audiences the
+  # overrides switch on, minus the ones they switch off. Only declared audiences are ever matched.
+  defp audiences(app, config, availability, ctx, layers) do
     declared = MapSet.new(availability.definition.audiences, & &1["name"])
-    overrides = Development.current(app)
+    preset = if layers.rehearsal, do: layers.rehearsal.grants, else: []
 
-    case held(app, config, ctx) do
+    case held(app, config, ctx, layers.rehearsal) do
       {:ok, names} ->
         {:ok,
-         overrides |> Development.audiences(names) |> Enum.filter(&MapSet.member?(declared, &1))}
+         layers.overrides
+         |> Overrides.audiences(names ++ preset)
+         |> Enum.filter(&MapSet.member?(declared, &1))}
 
       {:error, reason} ->
         {:error, reason}
     end
   end
 
-  defp held(app, config, ctx) do
+  defp held(app, config, ctx, rehearsal) do
     case config[:audience_source] do
-      nil -> {:ok, []}
-      source -> source.grants(%{tenant: ctx.tenant, user: ctx.principal.id, application: app})
+      nil ->
+        {:ok, []}
+
+      source ->
+        source.grants(%{
+          tenant: ctx.tenant,
+          user: ctx.principal.id,
+          rehearsal: rehearsal && rehearsal.name,
+          application: app
+        })
     end
   end
 
@@ -372,10 +422,8 @@ defmodule Cratis.Arc.Availability do
 
         arguments = opts[:arguments] || %{}
 
-        overrides = Development.current(app)
-
         Enum.reduce_while(parts, {:ok, []}, fn part, {:ok, acc} ->
-          case decide_switched(app, ctx, state, part, arguments, overrides) do
+          case decide(app, ctx, state, part, arguments) do
             :ok ->
               {:cont, {:ok, acc}}
 
@@ -390,14 +438,6 @@ defmodule Cratis.Arc.Availability do
           {:ok, list} -> {:ok, Enum.reverse(list)}
           error -> error
         end
-    end
-  end
-
-  defp decide_switched(app, ctx, state, part, arguments, overrides) do
-    case Development.switch(overrides, part) do
-      :off -> {:denied, "NotAvailable"}
-      :on -> :ok
-      :none -> decide(app, ctx, state, part, arguments)
     end
   end
 

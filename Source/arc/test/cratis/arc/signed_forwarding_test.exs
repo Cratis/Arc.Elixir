@@ -47,6 +47,7 @@ defmodule Cratis.Arc.SignedForwardingTest do
 
     signature =
       F.envelope(F.vector_key(),
+        version: Keyword.get(opts, :version, "v1"),
         audience: Keyword.get(opts, :audience, "arc-test"),
         kid: Keyword.get(opts, :kid, "k1"),
         ts: Keyword.get(opts, :ts, @now),
@@ -108,6 +109,78 @@ defmodule Cratis.Arc.SignedForwardingTest do
     test "the query is not covered" do
       assert {:authenticated, _} =
                authenticate(signed(target: "/base/a%2fb?x=2", signed_target: "/base/a%2fb?x=1"))
+    end
+  end
+
+  describe "version 3, covering the rehearsal" do
+    alias Cratis.Arc.Rehearsals.Proof
+
+    @v3_overrides "v1.0123456789abcdef.AQ"
+    @rehearsal %{
+      "x-cratis-rehearsal" => "Staging",
+      "x-cratis-availability-overrides" => @v3_overrides,
+      "x-cratis-availability-override-permission" => "narrow"
+    }
+
+    setup do
+      Proof.clear()
+      :ok
+    end
+
+    defp v3(opts \\ []),
+      do: signed(Keyword.merge([version: "v3", headers: headers(@rehearsal)], opts))
+
+    test "the published v3 vector verifies and proves the rehearsal, the overrides and the permission" do
+      expected =
+        "v3.k1.1700000000.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.sdCF7UST8_3nrcWko861IZSh0KWPNrCVyD8xTkJRD70"
+
+      conn = v3(target: "/base/a%2Fb")
+      assert get_req_header(conn, "x-cratis-forwarded-identity-signature") == [expected]
+      assert {:authenticated, %{id: "u"}} = authenticate(conn)
+
+      assert Proof.take() == %Proof{
+               rehearsal: "Staging",
+               overrides: @v3_overrides,
+               permission: "narrow"
+             }
+    end
+
+    test "a rehearsal header changed after a v3 proof is rejected" do
+      signature = v3() |> get_req_header("x-cratis-forwarded-identity-signature") |> hd()
+
+      conn =
+        signed(
+          headers: headers(Map.put(@rehearsal, "x-cratis-rehearsal", "Demo")),
+          signature: signature
+        )
+
+      assert authenticate(conn) == {:failed, "forwarded-identity-rejected"}
+      assert Proof.take() == nil
+    end
+
+    test "a rehearsal header the v3 proof did not cover is rejected" do
+      signature =
+        signed(version: "v3") |> get_req_header("x-cratis-forwarded-identity-signature") |> hd()
+
+      conn = signed(headers: headers(%{"x-cratis-rehearsal" => "Staging"}), signature: signature)
+      assert authenticate(conn) == {:failed, "forwarded-identity-rejected"}
+    end
+
+    test "a v3 proof without rehearsal headers proves production" do
+      assert {:authenticated, _} = authenticate(signed(version: "v3"))
+      assert Proof.take() == %Proof{}
+    end
+
+    test "a rehearsal header riding along a v1 proof proves nothing about it" do
+      conn = signed() |> put_req_header("x-cratis-rehearsal", "Staging")
+      assert {:authenticated, _} = authenticate(conn)
+      assert Proof.take() == nil
+    end
+
+    test "a rehearsal header sent twice under a v3 proof is invalid input" do
+      conn = v3()
+      conn = %{conn | req_headers: conn.req_headers ++ [{"x-cratis-rehearsal", "Staging"}]}
+      assert authenticate(conn) == {:failed, "forwarded-identity-invalid-input"}
     end
   end
 

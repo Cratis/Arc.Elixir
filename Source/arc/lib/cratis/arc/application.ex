@@ -73,6 +73,16 @@ defmodule Cratis.Arc.Application do
       `enabled`, `audience`, `keys: [[key_id:, secret_base64:]]`
     * `:on_behalf_of` - acting on behalf of a user, see `Cratis.Arc.Identity.OnBehalfOf`: `enabled`, `issuer`,
       `audience`, `service`, `clock_skew` (seconds), `signing_keys: [[key_id:, public_key_pem:]]`
+    * `:rehearsals` - the declared rehearsals, see `Cratis.Arc.Rehearsals`: a list of
+      `[name:, description:, grants:, suspends:]`
+    * `:switching` - what callers may switch, see `Cratis.Arc.Switching`: `allow_tenant_switching`,
+      `allow_rehearsal_switching`, `rehearsal_roles`, `override_permission`, `override_roles` and `policy`
+    * `:development_host` - whether this is a development host, where a rehearsal and availability overrides
+      are accepted as sent: `:auto` (default; under Mix in `:dev`), `true` or `false`
+    * `:rehearsal_configuration` - the configuration keys of the OTP application that integrations read per
+      rehearsal, reported at startup when a rehearsal has none of its own, see
+      `Cratis.Arc.Rehearsals.Configuration`; default `[]`
+    * `:audit` - the `Cratis.Arc.Audit` module recording switching; default `Cratis.Arc.Audit.Logging`
   """
 
   alias Cratis.Arc.Descriptor
@@ -133,6 +143,11 @@ defmodule Cratis.Arc.Application do
         clock_skew: 30,
         signing_keys: []
       ],
+      rehearsals: [],
+      switching: [],
+      development_host: :auto,
+      rehearsal_configuration: [],
+      audit: Cratis.Arc.Audit.Logging,
       expose_exceptions: false
     ]
     |> Keyword.merge(compile_opts)
@@ -163,6 +178,7 @@ defmodule Cratis.Arc.Application do
     config = app.config()
     {localization, message_catalog} = localization_config(app, config)
     Cratis.Arc.Tenancy.validate!(config)
+    rehearsals = Cratis.Arc.Rehearsals.build!(config[:rehearsals])
     descriptors = discover(config)
     commands = Enum.filter(descriptors, &(&1.kind == :command))
     read_models = Enum.filter(descriptors, &(&1.kind == :read_model))
@@ -203,6 +219,7 @@ defmodule Cratis.Arc.Application do
       query_routes: query_routes,
       query_names: query_names,
       availability: availability,
+      rehearsals: rehearsals,
       identity_provider: identity_provider(config, modules),
       users_providers: implementing(modules, Cratis.Arc.Identity.UsersProvider),
       tenants_providers: implementing(modules, Cratis.Arc.Identity.TenantsProvider)
@@ -327,6 +344,7 @@ defmodule Cratis.Arc.Application do
     @impl true
     def init(app) do
       Cratis.Arc.Application.refresh(app)
+      Cratis.Arc.Rehearsals.Configuration.report(app)
 
       children = [
         {Registry, keys: :duplicate, name: Cratis.Arc.Notifier.registry(app)},

@@ -119,6 +119,20 @@ defmodule Cratis.Arc.MixProject do
           Cratis.Arc.Plug.SinglePage,
           Cratis.Arc.Authentication
         ],
+        Rehearsals: [
+          Cratis.Arc.Rehearsals,
+          Cratis.Arc.Rehearsals.Rehearsal,
+          Cratis.Arc.Rehearsals.Context,
+          Cratis.Arc.Rehearsals.Resolver,
+          Cratis.Arc.Rehearsals.Configuration,
+          Cratis.Arc.Switching,
+          Cratis.Arc.Switching.Policy,
+          Cratis.Arc.Switching.RolesPolicy,
+          Cratis.Arc.Audit,
+          Cratis.Arc.Audit.Record,
+          Cratis.Arc.Audit.Logging,
+          Cratis.Arc.Audit.Telemetry
+        ],
         Phoenix: [Cratis.Arc.LiveView, Cratis.Arc.LiveView.Form],
         "Proxy generation": [Cratis.Arc.ProxyGenerator],
         Testing: [Cratis.Arc.Test]

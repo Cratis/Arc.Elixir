@@ -288,7 +288,7 @@ test("Arc for Elixir serves the generated proxies", async (t) => {
         assert.equal(signedIn.status, 200);
         assert.equal(signedIn.headers.get("cache-control"), "no-store, private");
         const body = (await signedIn.json()) as Record<string, unknown>;
-        assert.deepEqual(Object.keys(body).sort(), ["details", "id", "isAuthenticated", "isAuthorized", "name", "roles"]);
+        assert.deepEqual(Object.keys(body).sort(), ["details", "id", "isAuthenticated", "isAuthorized", "name", "rehearsal", "roles", "switching"]);
     });
 
     await t.test("development users and tenants are listed for tools such as Lens", async () => {

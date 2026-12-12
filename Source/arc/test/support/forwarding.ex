@@ -7,7 +7,6 @@ defmodule ArcFixtures.Forwarding do
   # An independent implementation of the signed forwarded identity wire contract and of the
   # on-behalf assertion, written from the specification, used to sign requests in specs.
 
-  @prefix "Cratis.AuthProxy.ForwardedIdentity.v1\n"
   @signature_header "x-cratis-forwarded-identity-signature"
 
   def vector_key, do: :binary.list_to_bin(Enum.to_list(0..31))
@@ -19,8 +18,12 @@ defmodule ArcFixtures.Forwarding do
 
   def frame(value), do: "#{byte_size(value)}:#{value}\n"
 
-  @doc "Builds the signature envelope for `headers` (a map of lowercase name => value)."
+  @doc """
+  Builds the signature envelope for `headers` (a map of lowercase name => value). `version` is `"v1"` (default)
+  or `"v3"`; the caller passes the headers the version covers.
+  """
   def envelope(key, opts) do
+    version = Keyword.get(opts, :version, "v1")
     audience = Keyword.fetch!(opts, :audience)
     kid = Keyword.get(opts, :kid, "k1")
     ts = Keyword.fetch!(opts, :ts) |> Integer.to_string()
@@ -39,7 +42,7 @@ defmodule ArcFixtures.Forwarding do
 
     canonical =
       [
-        @prefix
+        "Cratis.AuthProxy.ForwardedIdentity.#{version}\n"
         | Enum.map(
             [audience, kid, ts, nonce, method, path, Integer.to_string(length(names))],
             &frame/1
@@ -50,7 +53,7 @@ defmodule ArcFixtures.Forwarding do
         end)
 
     mac = :crypto.mac(:hmac, :sha256, key, IO.iodata_to_binary(canonical))
-    "v1.#{kid}.#{ts}.#{nonce}.#{b64url(mac)}"
+    "#{version}.#{kid}.#{ts}.#{nonce}.#{b64url(mac)}"
   end
 
   def nonce(byte), do: b64url(:binary.copy(<<byte>>, 32))

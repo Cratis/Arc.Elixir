@@ -23,12 +23,15 @@ defmodule Cratis.Arc.Plug.Introspection do
         catalog(conn, app, state, build: &structure/2)
 
       {"GET", "/.cratis/availability/model"} ->
-        development(conn, app, state, fn ->
-          catalog(conn, app, state, build: &availability_model(app, &1, &2))
-        end)
+        if Cratis.Arc.Availability.enabled?(app),
+          do: catalog(conn, app, state, build_in: &availability_model/3, per_user: true),
+          else: conn
 
-      {"POST", "/.cratis/availability/overrides"} ->
-        development(conn, app, state, fn -> overrides(conn, app, state) end)
+      {"GET", "/.cratis/rehearsals"} ->
+        catalog(conn, app, state, build: &rehearsals/2, per_user: true)
+
+      {"GET", "/.cratis/rehearsals/selectable"} ->
+        if Cratis.Arc.Switching.offered?(app), do: selectable(conn, app), else: conn
 
       {"GET", "/.cratis/me"} ->
         identity(conn, app, state)
@@ -72,6 +75,9 @@ defmodule Cratis.Arc.Plug.Introspection do
 
       {:unauthenticated, conn} ->
         json(conn, 401, %{"message" => "Authentication failed."})
+
+      {:refused, conn} ->
+        conn
     end
   end
 
@@ -82,6 +88,9 @@ defmodule Cratis.Arc.Plug.Introspection do
 
       {:unauthenticated, conn} ->
         json(conn, 401, %{"message" => "Authentication failed."})
+
+      {:refused, conn} ->
+        conn
     end
   end
 
@@ -96,6 +105,9 @@ defmodule Cratis.Arc.Plug.Introspection do
 
       {:unauthenticated, conn} ->
         json(conn, 401, %{"message" => "Authentication failed."})
+
+      {:refused, conn} ->
+        conn
     end
   end
 
@@ -111,6 +123,9 @@ defmodule Cratis.Arc.Plug.Introspection do
       {:unauthenticated, conn} ->
         json(conn, 401, %{"message" => "Authentication failed."})
 
+      {:refused, conn} ->
+        conn
+
       {:ok, conn, ctx} ->
         render_catalog(conn, ctx, state, opts)
     end
@@ -121,8 +136,14 @@ defmodule Cratis.Arc.Plug.Introspection do
       json(conn, 401, %{"message" => "Authentication is required."})
     else
       conn = if opts[:per_user], do: no_store(conn), else: conn
-      builder = opts[:build]
-      json(conn, 200, builder.(state, state.config))
+
+      body =
+        case opts[:build_in] do
+          nil -> opts[:build].(state, state.config)
+          builder -> builder.(state, state.config, ctx)
+        end
+
+      json(conn, 200, body)
     end
   end
 
@@ -166,18 +187,16 @@ defmodule Cratis.Arc.Plug.Introspection do
         config[:display_names] || :pascal_case
       )
 
-  # The development availability routes exist only while the application allows overrides.
-  defp development(conn, app, _state, serve) do
-    if Cratis.Arc.Availability.Development.active?(app) and Cratis.Arc.Availability.enabled?(app),
-      do: serve.(),
-      else: conn
-  end
-
-  defp availability_model(app, state, _config) do
+  # What the application declares for availability, the entries overrides are encoded against, and the
+  # overrides of the request as far as the caller may apply them.
+  defp availability_model(state, _config, ctx) do
     definition = state.availability.definition
+    manifest = state.availability.overrides_manifest
 
     %{
-      "overrides" => Cratis.Arc.Availability.Development.current(app),
+      "overrides" => Cratis.Arc.Availability.Overrides.to_wire(ctx.rehearsal.availability),
+      "manifestVersion" => manifest.version,
+      "entries" => manifest.entries,
       "audiences" =>
         for(
           a <- definition.audiences,
@@ -208,33 +227,70 @@ defmodule Cratis.Arc.Plug.Introspection do
     }
   end
 
-  defp overrides(conn, app, state) do
+  defp rehearsals(state, _config),
+    do: Enum.map(state.rehearsals, &Cratis.Arc.Rehearsals.Rehearsal.to_wire/1)
+
+  # What AuthProxy confirms a selection with: the caller must be authenticated, `purpose` says whether this is a
+  # selection now (`select`) or a check that an earlier one still holds (`revalidate`).
+  defp selectable(conn, app) do
+    conn = no_store(conn)
+
     case Request.build(conn, app) do
       {:unauthenticated, conn} ->
-        json(conn, 401, %{"message" => "Authentication failed."})
+        send_status(conn, 401)
+
+      {:refused, conn} ->
+        conn
 
       {:ok, conn, ctx} ->
-        if state.config[:introspection] == :authenticated and not ctx.principal.authenticated? do
-          json(conn, 401, %{"message" => "Authentication is required."})
-        else
-          apply_overrides(conn, app)
+        query = Plug.Conn.Query.decode(conn.query_string)
+
+        cond do
+          not ctx.principal.authenticated? ->
+            send_status(conn, 401)
+
+          query["purpose"] not in ["select", "revalidate"] ->
+            send_status(conn, 400)
+
+          true ->
+            selectable = Cratis.Arc.Switching.selectable(app, ctx.principal)
+            audit_selection(app, ctx, query["purpose"], query["rehearsal"], selectable)
+            json(conn, 200, selectable)
         end
     end
   end
 
-  defp apply_overrides(conn, app) do
-    case Cratis.Arc.Plug.read_json(conn, app) do
-      {:ok, conn, %{} = body} ->
-        {:ok, applied} = Cratis.Arc.Availability.Development.apply_overrides(app, body)
-        json(conn, 200, applied)
+  # Only real changes are audited: a confirmed or refused selection, and a revalidation that no longer holds.
+  defp audit_selection(app, ctx, purpose, rehearsal, selectable)
+       when is_binary(rehearsal) do
+    if String.trim(rehearsal) != "" do
+      confirmed? =
+        Enum.any?(selectable["rehearsals"], &(String.downcase(&1) == String.downcase(rehearsal)))
 
-      {:ok, conn, _other} ->
-        send_status(conn, 400)
+      action =
+        case {purpose, confirmed?} do
+          {"select", true} -> :rehearsal_selection_confirmed
+          {"select", false} -> :rehearsal_selection_refused
+          {"revalidate", false} -> :rehearsal_revalidation_refused
+          _still_holds -> nil
+        end
 
-      {:error, conn, _message} ->
-        send_status(conn, 400)
+      if action do
+        # Only a valid name is recorded, so a caller cannot write arbitrary text into the audit trail.
+        Cratis.Arc.Audit.record(app, %Cratis.Arc.Audit.Record{
+          action: action,
+          subject: ctx.principal.id,
+          tenant: ctx.tenant,
+          rehearsal: if(Cratis.Arc.Rehearsals.valid_name?(rehearsal), do: rehearsal),
+          detail: selectable["overridePermission"]
+        })
+      end
     end
+
+    :ok
   end
+
+  defp audit_selection(_app, _ctx, _purpose, _rehearsal, _selectable), do: :ok
 
   defp route_opts(config),
     do: [route_prefix: config[:route_prefix], segments_to_skip: config[:segments_to_skip]]
@@ -327,15 +383,26 @@ defmodule Cratis.Arc.Plug.Introspection do
           {:unauthenticated, conn} ->
             send_status(conn, 401)
 
+          {:refused, conn} ->
+            conn
+
           {:ok, conn, ctx} ->
             result = Cratis.Arc.Identity.resolve(app, ctx.principal, tenant: ctx.tenant)
 
             case Cratis.Arc.Identity.Result.status(result) do
-              200 -> json(conn, 200, Cratis.Arc.Identity.Result.to_wire(result))
+              200 -> json(conn, 200, me(app, ctx, result))
               status -> send_status(conn, status)
             end
         end
     end
+  end
+
+  # The identity, the rehearsal the request runs in and what the caller can switch.
+  defp me(app, ctx, result) do
+    result
+    |> Cratis.Arc.Identity.Result.to_wire()
+    |> Map.put("rehearsal", Cratis.Arc.Rehearsals.name(ctx))
+    |> Map.put("switching", Cratis.Arc.Switching.describe(app, ctx.principal))
   end
 
   defp no_store(conn) do

@@ -53,7 +53,9 @@ defmodule Cratis.Arc.IdentityTest do
 
       assert conn.status == 200
       body = Jason.decode!(conn.resp_body)
-      assert Enum.sort(Map.keys(body)) == ~w(details id isAuthenticated isAuthorized name roles)
+
+      assert Enum.sort(Map.keys(body)) ==
+               ~w(details id isAuthenticated isAuthorized name rehearsal roles switching)
 
       assert %{
                "id" => "u1",
@@ -61,7 +63,14 @@ defmodule Cratis.Arc.IdentityTest do
                "isAuthenticated" => true,
                "isAuthorized" => true,
                "roles" => ["editor"],
-               "details" => %{"displayName" => "Hello Ada", "department" => "Engineering"}
+               "details" => %{"displayName" => "Hello Ada", "department" => "Engineering"},
+               "rehearsal" => nil,
+               "switching" => %{
+                 "tenant" => "fixed",
+                 "rehearsal" => "fixed",
+                 "user" => "fixed",
+                 "overrides" => "none"
+               }
              } = body
 
       assert get_resp_header(conn, "cache-control") == ["no-store, private"]

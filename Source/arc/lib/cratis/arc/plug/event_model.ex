@@ -41,6 +41,9 @@ defmodule Cratis.Arc.Plug.EventModel do
       {:unauthenticated, conn} ->
         text(conn, 401, "Authentication failed.")
 
+      {:refused, conn} ->
+        conn
+
       {:ok, conn, ctx} ->
         if state.config[:introspection] == :authenticated and not ctx.principal.authenticated? do
           text(conn, 401, "Authentication is required.")
