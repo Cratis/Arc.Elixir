@@ -28,7 +28,7 @@ defmodule Cratis.Arc.Plug.Introspection do
           else: conn
 
       {"GET", "/.cratis/rehearsals"} ->
-        catalog(conn, app, state, build: &rehearsals/2, per_user: true)
+        catalog(conn, app, state, build_in: &rehearsals/3, per_user: true)
 
       {"GET", "/.cratis/rehearsals/selectable"} ->
         if Cratis.Arc.Switching.offered?(app), do: selectable(conn, app), else: conn
@@ -227,8 +227,19 @@ defmodule Cratis.Arc.Plug.Introspection do
     }
   end
 
-  defp rehearsals(state, _config),
-    do: Enum.map(state.rehearsals, &Cratis.Arc.Rehearsals.Rehearsal.to_wire/1)
+  # The declared rehearsals, their presets and whether the caller may select each.
+  defp rehearsals(state, _config, ctx) do
+    caller = Cratis.Arc.Switching.caller(ctx)
+
+    for rehearsal <- state.rehearsals do
+      access = Cratis.Arc.Switching.access_to(ctx.application, caller, rehearsal)
+
+      Cratis.Arc.Rehearsals.Rehearsal.to_wire(
+        rehearsal,
+        Cratis.Arc.Rehearsals.access_to_wire(access)
+      )
+    end
+  end
 
   # What AuthProxy confirms a selection with: the caller must be authenticated, `purpose` says whether this is a
   # selection now (`select`) or a check that an earlier one still holds (`revalidate`).
@@ -253,8 +264,17 @@ defmodule Cratis.Arc.Plug.Introspection do
             send_status(conn, 400)
 
           true ->
-            selectable = Cratis.Arc.Switching.selectable(app, ctx.principal)
-            audit_selection(app, ctx, query["purpose"], query["rehearsal"], selectable)
+            requested = query["rehearsal"]
+            caller = Cratis.Arc.Switching.caller(ctx)
+
+            selectable =
+              Cratis.Arc.Switching.selectable(
+                app,
+                caller,
+                if(is_binary(requested), do: requested)
+              )
+
+            audit_selection(app, ctx, query["purpose"], requested, selectable)
             json(conn, 200, selectable)
         end
     end
@@ -265,7 +285,11 @@ defmodule Cratis.Arc.Plug.Introspection do
        when is_binary(rehearsal) do
     if String.trim(rehearsal) != "" do
       confirmed? =
-        Enum.any?(selectable["rehearsals"], &(String.downcase(&1) == String.downcase(rehearsal)))
+        selectable["refusal"] == nil and
+          Enum.any?(
+            selectable["rehearsals"],
+            &(String.downcase(&1) == String.downcase(String.trim(rehearsal)))
+          )
 
       action =
         case {purpose, confirmed?} do
@@ -282,7 +306,8 @@ defmodule Cratis.Arc.Plug.Introspection do
           subject: ctx.principal.id,
           tenant: ctx.tenant,
           rehearsal: if(Cratis.Arc.Rehearsals.valid_name?(rehearsal), do: rehearsal),
-          detail: selectable["overridePermission"]
+          detail: selectable["overridePermission"],
+          refusal: if(confirmed?, do: nil, else: selectable["refusal"] || "forbidden")
         })
       end
     end
@@ -402,7 +427,10 @@ defmodule Cratis.Arc.Plug.Introspection do
     result
     |> Cratis.Arc.Identity.Result.to_wire()
     |> Map.put("rehearsal", Cratis.Arc.Rehearsals.name(ctx))
-    |> Map.put("switching", Cratis.Arc.Switching.describe(app, ctx.principal))
+    |> Map.put(
+      "switching",
+      Cratis.Arc.Switching.describe(app, Cratis.Arc.Switching.caller(ctx), ctx.rehearsal)
+    )
   end
 
   defp no_store(conn) do

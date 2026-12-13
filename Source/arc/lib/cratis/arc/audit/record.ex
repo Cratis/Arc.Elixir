@@ -3,17 +3,19 @@
 
 defmodule Cratis.Arc.Audit.Record do
   @moduledoc """
-  An audited action: who (`subject`, the caller's id), in which tenant and rehearsal, and a `detail`, such as
-  the override permission or why a rehearsal was trusted.
+  An audited action: who (`subject`, the caller's id), in which tenant and rehearsal, a `detail`, such as
+  the override permission or why a rehearsal was trusted, and for a refused selection the `refusal`
+  (`not-available`, `forbidden`, `switching-not-allowed`, `undeclared` or `not-proven`).
   """
 
-  defstruct [:action, :subject, :tenant, :rehearsal, :detail]
+  defstruct [:action, :subject, :tenant, :rehearsal, :detail, :refusal]
 
   @type t :: %__MODULE__{
           action: Cratis.Arc.Audit.action(),
           subject: String.t() | nil,
           tenant: String.t() | nil,
           rehearsal: String.t() | nil,
-          detail: String.t() | nil
+          detail: String.t() | nil,
+          refusal: String.t() | nil
         }
 end

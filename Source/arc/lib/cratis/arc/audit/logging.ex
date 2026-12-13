@@ -23,13 +23,14 @@ defmodule Cratis.Arc.Audit.Logging do
     name = Audit.event_name(record.action)
 
     Logger.info(
-      "Audit #{name}: subject '#{record.subject}', tenant '#{record.tenant}', rehearsal '#{record.rehearsal}', #{record.detail}",
+      "Audit #{name}: subject '#{record.subject}', tenant '#{record.tenant}', rehearsal '#{record.rehearsal}', refusal '#{record.refusal}', #{record.detail}",
       category: :audit,
       event_id: Audit.event_id(record.action),
       event_name: name,
       audit_subject: record.subject,
       audit_tenant: record.tenant,
       audit_rehearsal: record.rehearsal,
+      audit_refusal: record.refusal,
       audit_detail: record.detail
     )
 
@@ -42,7 +43,8 @@ defmodule Cratis.Arc.Audit.Logging do
     Telemetry.add_span_event(Telemetry.span_event(), %{
       Telemetry.action() => name,
       Telemetry.tenant() => record.tenant,
-      Telemetry.rehearsal() => record.rehearsal
+      Telemetry.rehearsal() => record.rehearsal,
+      Telemetry.refusal() => record.refusal
     })
 
     :ok

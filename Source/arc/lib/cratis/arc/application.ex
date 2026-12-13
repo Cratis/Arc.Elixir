@@ -74,9 +74,9 @@ defmodule Cratis.Arc.Application do
     * `:on_behalf_of` - acting on behalf of a user, see `Cratis.Arc.Identity.OnBehalfOf`: `enabled`, `issuer`,
       `audience`, `service`, `clock_skew` (seconds), `signing_keys: [[key_id:, public_key_pem:]]`
     * `:rehearsals` - the declared rehearsals, see `Cratis.Arc.Rehearsals`: a list of
-      `[name:, description:, grants:, suspends:]`
+      `[name:, description:, available:, authorize:, overrides:, grants:, suspends:, chronicle:]`
     * `:switching` - what callers may switch, see `Cratis.Arc.Switching`: `allow_tenant_switching`,
-      `allow_rehearsal_switching`, `rehearsal_roles`, `override_permission`, `override_roles` and `policy`
+      `allow_rehearsal_switching` and `policy`
     * `:development_host` - whether this is a development host, where a rehearsal and availability overrides
       are accepted as sent: `:auto` (default; under Mix in `:dev`), `true` or `false`
     * `:rehearsal_configuration` - the configuration keys of the OTP application that integrations read per
@@ -178,7 +178,7 @@ defmodule Cratis.Arc.Application do
     config = app.config()
     {localization, message_catalog} = localization_config(app, config)
     Cratis.Arc.Tenancy.validate!(config)
-    rehearsals = Cratis.Arc.Rehearsals.build!(config[:rehearsals])
+    Cratis.Arc.Switching.validate!(config)
     descriptors = discover(config)
     commands = Enum.filter(descriptors, &(&1.kind == :command))
     read_models = Enum.filter(descriptors, &(&1.kind == :read_model))
@@ -196,6 +196,13 @@ defmodule Cratis.Arc.Application do
       for d <- read_models, q <- d.queries, into: %{}, do: {Descriptor.query_name(d, q), {d, q}}
 
     availability = Cratis.Arc.Availability.build(config, commands, read_models)
+
+    rehearsals =
+      Cratis.Arc.Rehearsals.build!(config[:rehearsals],
+        policies: config[:policies],
+        availability: if(config[:availability], do: availability.definition)
+      )
+
     {query_routes, query_names} = built_in_queries(config, opts, query_routes, query_names)
 
     ensure_unique!(commands, opts, &Descriptor.command_route(&1, opts), "command")

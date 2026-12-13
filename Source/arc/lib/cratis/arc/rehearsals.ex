@@ -12,14 +12,32 @@ defmodule Cratis.Arc.Rehearsals do
           [
             name: "Staging",
             description: "Against partners' test systems",
+            available: [for: "Rehearsers"],
+            authorize: :rehearsal_users,
+            overrides: [permission: :narrow, available: [for: "Testers"], authorize: :rehearsal_users],
             grants: ["Preview"],
-            suspends: ["Payments/Settlement"]
+            suspends: ["Payments/Settlement"],
+            chronicle: [allow_merge: false]
           ]
         ]
 
   A name starts with a letter, followed by up to 31 letters, digits or dashes. It is unique without regard to
   case, and `Production` and `Main` are reserved. An invalid name raises `Cratis.Arc.Rehearsals.InvalidName`
   and a second rehearsal with the same name `Cratis.Arc.Rehearsals.Duplicate`, when the application starts.
+
+  | Key | Meaning |
+  | --- | --- |
+  | `:description` | What it is for |
+  | `:available` | Who it is available to: the words of `available` on a command (`for:`, `not:`, `with:`, `when:`), evaluated over the caller's production audiences |
+  | `:authorize` | The policy a caller must satisfy: a name in `policies:`, `:authenticated` or `roles:`/`policy:` as on a command |
+  | `:overrides` | Who may override availability inside it: `permission:` (`:narrow` or `:widen`) with its own `available:` and `authorize:` |
+  | `:grants` | The audiences every caller holds in it (its preset) |
+  | `:suspends` | The module, feature or slice paths suspended in it (its preset) |
+  | `:chronicle` | `allow_merge: true` lets Chronicle merge it into production; off by default |
+
+  Outside a development host a rehearsal that declares neither `:available` nor `:authorize` cannot be selected,
+  and the gates are described in `Cratis.Arc.Rehearsals.Gates`. A policy, audience or block the application
+  does not have, or an unknown key, makes the application refuse to start.
 
   ## Selecting one
 
@@ -28,17 +46,18 @@ defmodule Cratis.Arc.Rehearsals do
 
     * behind AuthProxy (signed forwarded identity enabled) only what a verified v3 proof covers
     * on a development host, the header as sent
-    * on any other host, the header when the switching settings allow rehearsal switching and the switching
-      policy allows the caller, see `Cratis.Arc.Switching`
+    * on any other host, the header when the switching settings allow rehearsal switching and the caller passes
+      the rehearsal's gates, see `Cratis.Arc.Switching`
 
-  A request that asks for a rehearsal it may not use is refused with `403 Forbidden`, never run in production
-  instead. `x-cratis-branch` is never read.
+  A request that asks for a rehearsal it may not use is refused with `403` and the body
+  `{"refusal": "not-available" | "forbidden" | "switching-not-allowed" | "undeclared" | "not-proven"}`, never
+  run in production instead. `x-cratis-branch` is never read.
 
   Code reads the rehearsal from the context: `Cratis.Arc.Rehearsals.name(ctx)`. Work outside a request enters
   one with `Cratis.Arc.context(MyApp.Arc, rehearsal: "Staging")`.
   """
 
-  alias Cratis.Arc.Rehearsals.{Context, Duplicate, InvalidName, Rehearsal}
+  alias Cratis.Arc.Rehearsals.{Context, Duplicate, Gates, InvalidName, Overrides, Rehearsal}
 
   @rehearsal_header "x-cratis-rehearsal"
   @branch_header "x-cratis-branch"
@@ -77,14 +96,20 @@ defmodule Cratis.Arc.Rehearsals do
 
   @doc """
   Builds the declared rehearsals from the `:rehearsals` option: a list of keyword lists or maps with `:name`,
-  `:description`, `:grants` and `:suspends`. Returns them sorted by name.
-  """
-  @spec build!([keyword() | map()] | nil) :: [Rehearsal.t()]
-  def build!(nil), do: []
+  `:description`, `:grants`, `:suspends`, `:available`, `:authorize`, `:overrides` and `:chronicle`. Returns
+  them sorted by name.
 
-  def build!(declarations) when is_list(declarations) do
+  `opts` are what the declarations are checked against: `:policies` (the `policies:` of the application) and
+  `:availability` (its availability definition, `nil` when it has none). A declaration naming a policy, an
+  audience or a block the application does not have raises `ArgumentError`.
+  """
+  @spec build!([keyword() | map()] | nil, keyword()) :: [Rehearsal.t()]
+  def build!(declarations, opts \\ [])
+  def build!(nil, _opts), do: []
+
+  def build!(declarations, opts) when is_list(declarations) do
     declarations
-    |> Enum.map(&declare!/1)
+    |> Enum.map(&declare!(&1, opts))
     |> Enum.reduce(%{}, fn rehearsal, acc ->
       key = String.downcase(rehearsal.name)
       if Map.has_key?(acc, key), do: raise(Duplicate, name: rehearsal.name)
@@ -94,20 +119,95 @@ defmodule Cratis.Arc.Rehearsals do
     |> Enum.sort_by(& &1.name)
   end
 
-  defp declare!(declaration) when is_list(declaration) or is_map(declaration) do
+  @keys [
+    :name,
+    :description,
+    :grants,
+    :suspends,
+    :available,
+    :authorize,
+    :overrides,
+    :chronicle
+  ]
+
+  defp declare!(declaration, opts) when is_list(declaration) or is_map(declaration) do
     declaration = Map.new(declaration)
     name = declaration |> Map.get(:name) |> name_of()
     unless valid_name?(name), do: raise(InvalidName, name: name)
+    unknown!(name, declaration, @keys, "")
 
     %Rehearsal{
       name: name,
       description: to_string(Map.get(declaration, :description) || ""),
       grants: clean(Map.get(declaration, :grants, []), & &1),
-      suspends: clean(Map.get(declaration, :suspends, []), &String.trim(&1, "/"))
+      suspends: clean(Map.get(declaration, :suspends, []), &String.trim(&1, "/")),
+      availability: Gates.availability!(name, Map.get(declaration, :available), opts),
+      authorization: Gates.authorization!(name, Map.get(declaration, :authorize), opts),
+      overrides: overrides!(name, Map.get(declaration, :overrides), opts),
+      allow_merge: allow_merge!(name, Map.get(declaration, :chronicle))
     }
   end
 
-  defp declare!(other), do: raise(InvalidName, name: inspect(other))
+  defp declare!(other, _opts), do: raise(InvalidName, name: inspect(other))
+
+  defp overrides!(_name, nil, _opts), do: %Overrides{}
+
+  defp overrides!(name, declaration, opts) when is_list(declaration) or is_map(declaration) do
+    declaration = Map.new(declaration)
+    unknown!(name, declaration, [:permission, :available, :authorize], "overrides ")
+
+    permission =
+      case Map.get(declaration, :permission) do
+        permission when permission in [:narrow, :widen] ->
+          permission
+
+        permission when permission in ["narrow", "widen"] ->
+          String.to_existing_atom(permission)
+
+        _other ->
+          raise ArgumentError,
+                "The overrides of the rehearsal '#{name}' need a permission: :narrow or :widen"
+      end
+
+    %Overrides{
+      permission: permission,
+      availability: Gates.availability!(name, Map.get(declaration, :available), opts),
+      authorization: Gates.authorization!(name, Map.get(declaration, :authorize), opts)
+    }
+  end
+
+  defp overrides!(name, other, _opts),
+    do:
+      raise(
+        ArgumentError,
+        "The overrides of the rehearsal '#{name}' are a keyword list, got #{inspect(other)}"
+      )
+
+  defp allow_merge!(_name, nil), do: false
+
+  defp allow_merge!(name, chronicle) when is_list(chronicle) or is_map(chronicle) do
+    chronicle = Map.new(chronicle)
+    unknown!(name, chronicle, [:allow_merge], "chronicle ")
+    Map.get(chronicle, :allow_merge, false) == true
+  end
+
+  defp allow_merge!(name, other),
+    do:
+      raise(
+        ArgumentError,
+        "The chronicle settings of the rehearsal '#{name}' are a keyword list, got #{inspect(other)}"
+      )
+
+  defp unknown!(name, declaration, keys, what) do
+    case Map.keys(declaration) -- keys do
+      [] ->
+        :ok
+
+      [key | _] ->
+        raise ArgumentError,
+              "The rehearsal '#{name}' declares the unknown #{what}key #{inspect(key)}; expected one of #{inspect(keys)}"
+    end
+  end
 
   defp name_of(name) when is_atom(name) and name not in [nil, true, false],
     do: Atom.to_string(name)
@@ -123,6 +223,41 @@ defmodule Cratis.Arc.Rehearsals do
     |> Enum.reject(&(&1 == ""))
     |> Enum.uniq()
   end
+
+  @typedoc """
+  Why a request was refused the rehearsal it asked for:
+
+    * `:malformed` - the header was sent more than once, or names no possible rehearsal
+    * `:undeclared` - the application does not declare it
+    * `:not_proven` - behind AuthProxy, no v3 forwarded identity proof covers it
+    * `:switching_not_allowed` - the application does not allow rehearsal switching
+    * `:not_available` - the rehearsal is not available to the caller (ask the operator)
+    * `:forbidden` - the caller does not satisfy its authorization (ask the application owner)
+  """
+  @type refusal ::
+          :malformed
+          | :undeclared
+          | :not_proven
+          | :switching_not_allowed
+          | :not_available
+          | :forbidden
+
+  @doc """
+  The wire form of a refusal, as the `403` body `{"refusal": ...}` carries it. A malformed header is reported as
+  `undeclared`: such a name cannot be declared.
+  """
+  @spec refusal_to_wire(refusal()) :: String.t()
+  def refusal_to_wire(:not_available), do: "not-available"
+  def refusal_to_wire(:switching_not_allowed), do: "switching-not-allowed"
+  def refusal_to_wire(:not_proven), do: "not-proven"
+  def refusal_to_wire(refusal) when refusal in [:undeclared, :malformed], do: "undeclared"
+  def refusal_to_wire(_forbidden), do: "forbidden"
+
+  @doc "The wire form of whether a caller may select a rehearsal: `selectable`, `not-available` or `forbidden`."
+  @spec access_to_wire(Cratis.Arc.Rehearsals.Gates.access()) :: String.t()
+  def access_to_wire(:selectable), do: "selectable"
+  def access_to_wire(:not_available), do: "not-available"
+  def access_to_wire(_forbidden), do: "forbidden"
 
   @doc "The rehearsals an application declares, sorted by name."
   @spec all(module()) :: [Rehearsal.t()]

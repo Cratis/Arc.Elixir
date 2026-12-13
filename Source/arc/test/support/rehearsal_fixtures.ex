@@ -18,15 +18,36 @@ defmodule ArcRehearsals.App do
       audience_source: Cratis.Arc.Availability.Memory,
       suspension_source: Cratis.Arc.Availability.Memory
     ],
+    policies: [testers: ArcRehearsals.TestersPolicy],
     rehearsals: [
+      # Available to Admin holders, for testers; testers holding Admin may narrow inside it.
       [
         name: "Staging",
         description: "Against partners' test systems",
+        available: [for: "Admin"],
+        authorize: :testers,
+        overrides: [permission: :narrow, authorize: "testers"],
         grants: ["Plus"],
-        suspends: ["Fleet/Plain"]
+        suspends: ["Fleet/Plain"],
+        chronicle: [allow_merge: true]
       ],
-      [name: "Demo"]
+      # For testers; Preview holders may widen inside it.
+      [
+        name: "Demo",
+        authorize: :testers,
+        overrides: [permission: :widen, available: [for: "Preview"]]
+      ],
+      # Declares no gate: nobody may select it outside development.
+      [name: "Sealed"]
     ]
+end
+
+defmodule ArcRehearsals.TestersPolicy do
+  @moduledoc false
+  @behaviour Cratis.Arc.Policy
+
+  @impl true
+  def authorize?(ctx, %Cratis.Arc.Rehearsals.Rehearsal{}), do: "tester" in ctx.principal.roles
 end
 
 defmodule ArcRehearsals.Audit do
@@ -55,10 +76,14 @@ defmodule ArcRehearsals.TesterPolicy do
   @behaviour Cratis.Arc.Switching.Policy
 
   @impl true
-  def can_select_rehearsal?(_app, principal, rehearsal),
-    do: rehearsal.name == "Staging" and "tester" in principal.roles
+  def access_to(caller, rehearsal),
+    do:
+      if(rehearsal.name == "Staging" and "tester" in caller.principal.roles,
+        do: :selectable,
+        else: :forbidden
+      )
 
   @impl true
-  def override_permission(_app, principal),
-    do: if("tester" in principal.roles, do: :narrow, else: :none)
+  def override_permission(caller, _rehearsal),
+    do: if("tester" in caller.principal.roles, do: :narrow, else: :none)
 end

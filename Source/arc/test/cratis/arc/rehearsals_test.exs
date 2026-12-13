@@ -137,6 +137,77 @@ defmodule Cratis.Arc.RehearsalsTest do
       assert Rehearsal.physical_name(staging) == "staging"
     end
 
+    test "gates, overrides and the merge setting are declared on the rehearsal" do
+      definition = ArcAvail.Fleet.Vessels.Availability.__availability__()
+
+      [staging] =
+        Rehearsals.build!(
+          [
+            [
+              name: "Staging",
+              available: [for: ["Admin", "Plus"]],
+              authorize: "testers",
+              overrides: [permission: "widen", available: [[for: "Admin"], [not: "Preview"]]],
+              chronicle: [allow_merge: true]
+            ]
+          ],
+          policies: [testers: ArcRehearsals.TestersPolicy],
+          availability: definition
+        )
+
+      assert staging.availability == %{
+               "kind" => "any",
+               "items" => [
+                 %{"kind" => "for", "audience" => "Admin"},
+                 %{"kind" => "for", "audience" => "Plus"}
+               ]
+             }
+
+      assert staging.authorization.policy == :testers
+      assert staging.overrides.permission == :widen
+      assert staging.overrides.authorization == nil
+      assert staging.overrides.availability["kind"] == "all"
+      assert staging.allow_merge
+      assert Rehearsal.gated?(staging)
+
+      [demo] = Rehearsals.build!([[name: "Demo"]])
+      refute demo.allow_merge
+      refute Rehearsal.gated?(demo)
+      assert demo.overrides == %Rehearsals.Overrides{}
+    end
+
+    test "a declaration naming what the application does not have is refused" do
+      definition = ArcAvail.Fleet.Vessels.Availability.__availability__()
+      opts = [policies: [testers: ArcRehearsals.TestersPolicy], availability: definition]
+      build = fn declaration -> Rehearsals.build!([[name: "Staging"] ++ declaration], opts) end
+
+      assert_raise ArgumentError,
+                   ~r/policy :nobody, which the application does not register/,
+                   fn ->
+                     build.(authorize: :nobody)
+                   end
+
+      assert_raise ArgumentError, ~r/audience 'Gold', which the availability definition/, fn ->
+        build.(available: [for: "Gold"])
+      end
+
+      assert_raise ArgumentError, ~r/block 'Nope'/, fn -> build.(available: [with: "Nope"]) end
+
+      assert_raise ArgumentError, ~r/configures no availability/, fn ->
+        Rehearsals.build!([[name: "Staging", available: [for: "Admin"]]], availability: nil)
+      end
+
+      assert_raise ArgumentError, ~r/need a permission/, fn ->
+        build.(overrides: [authorize: :testers])
+      end
+
+      assert_raise ArgumentError, ~r/unknown key :roles/, fn -> build.(roles: ["tester"]) end
+
+      assert_raise ArgumentError, ~r/unknown chronicle key/, fn ->
+        build.(chronicle: [merge: true])
+      end
+    end
+
     test "the application refuses to start with an invalid declaration" do
       Application.put_env(:cratis_arc, @app, rehearsals: [[name: "Main"]])
       assert_raise InvalidName, fn -> Cratis.Arc.Application.refresh(@app) end
@@ -226,7 +297,8 @@ defmodule Cratis.Arc.RehearsalsTest do
         logged(:warning, fn ->
           conn = me_conn() |> as(visitor()) |> in_rehearsal("Nope") |> call()
           assert conn.status == 403
-          assert conn.resp_body == "Forbidden"
+          assert Jason.decode!(conn.resp_body) == %{"refusal" => "undeclared"}
+          assert get_resp_header(conn, "content-type") == ["application/json; charset=utf-8"]
         end)
 
       assert log =~ "undeclared"
@@ -288,18 +360,88 @@ defmodule Cratis.Arc.RehearsalsTest do
   end
 
   describe "on a production host reached directly" do
+    defp refusal(conn), do: {conn.status, Jason.decode!(conn.resp_body)["refusal"]}
+
+    defp admin(principal), do: Memory.grant({:user, principal.id}, "Admin")
+
     test "a rehearsal is refused while switching is not allowed" do
       start(development_host: false)
 
       log =
         logged(:warning, fn ->
-          assert (me_conn() |> as(tester()) |> in_rehearsal("Staging") |> call()).status == 403
+          assert me_conn() |> as(tester()) |> in_rehearsal("Demo") |> call() |> refusal() ==
+                   {403, "switching-not-allowed"}
         end)
 
       assert log =~ "switching_not_allowed"
+
+      assert_receive {:audited,
+                      %{
+                        action: :rehearsal_selection_refused,
+                        subject: "t",
+                        rehearsal: "Demo",
+                        refusal: "switching-not-allowed"
+                      }}
     end
 
-    test "the policy decides who may select which rehearsal" do
+    test "availability decides first, over the caller's production audiences" do
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
+
+      assert me_conn() |> as(tester()) |> in_rehearsal("Staging") |> call() |> refusal() ==
+               {403, "not-available"}
+
+      assert_receive {:audited, %{action: :rehearsal_selection_refused, refusal: "not-available"}}
+
+      # A rehearsal never grants access to itself: neither its preset nor rehearsal-level grants count.
+      Memory.grant({:rehearsal, "staging"}, "Admin")
+
+      assert me_conn() |> as(tester()) |> in_rehearsal("Staging") |> call() |> refusal() ==
+               {403, "not-available"}
+
+      admin(tester())
+
+      assert {200, %{"rehearsal" => "Staging"}} =
+               me_conn() |> as(tester()) |> in_rehearsal("Staging") |> me()
+
+      assert_receive {:audited,
+                      %{action: :non_default_context_accepted, detail: "Policy", subject: "t"}}
+    end
+
+    test "authorization decides next, and an anonymous caller is never admitted" do
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
+      admin(visitor())
+
+      assert me_conn() |> as(visitor()) |> in_rehearsal("Staging") |> call() |> refusal() ==
+               {403, "forbidden"}
+
+      assert me_conn() |> as(visitor()) |> in_rehearsal("Demo") |> call() |> refusal() ==
+               {403, "forbidden"}
+
+      assert {200, %{"rehearsal" => "Demo"}} =
+               me_conn() |> as(tester()) |> in_rehearsal("Demo") |> me()
+
+      anonymous =
+        conn(:post, "/api/fleet/gated/dock", Jason.encode!(%{"vesselId" => "v"}))
+        |> put_req_header("content-type", "application/json")
+        |> in_rehearsal("Demo")
+        |> call()
+
+      assert refusal(anonymous) == {403, "forbidden"}
+      refute_receive {:audited, %{subject: nil}}
+    end
+
+    test "a rehearsal that declares no gate cannot be selected" do
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
+      admin(tester())
+
+      assert me_conn() |> as(tester()) |> in_rehearsal("Sealed") |> call() |> refusal() ==
+               {403, "forbidden"}
+
+      assert me_conn() |> as(tester()) |> in_rehearsal("Nope") |> call() |> refusal() ==
+               {403, "undeclared"}
+    end
+
+    test "a policy of the application decides who may select which rehearsal" do
       start(
         development_host: false,
         switching: [allow_rehearsal_switching: true, policy: ArcRehearsals.TesterPolicy]
@@ -308,85 +450,82 @@ defmodule Cratis.Arc.RehearsalsTest do
       assert {200, %{"rehearsal" => "Staging"}} =
                me_conn() |> as(tester()) |> in_rehearsal("Staging") |> me()
 
-      assert_receive {:audited,
-                      %{action: :non_default_context_accepted, detail: "Policy", subject: "t"}}
-
       assert (me_conn() |> as(tester()) |> in_rehearsal("Demo") |> call()).status == 403
       assert (me_conn() |> as(visitor()) |> in_rehearsal("Staging") |> call()).status == 403
-      assert (me_conn() |> as(tester()) |> in_rehearsal("Nope") |> call()).status == 403
     end
 
-    test "the default policy admits authenticated callers in the rehearsal roles" do
-      start(
-        development_host: false,
-        switching: [allow_rehearsal_switching: true, rehearsal_roles: ["tester"]]
-      )
-
-      assert {200, %{"rehearsal" => "Demo"}} =
-               me_conn() |> as(tester()) |> in_rehearsal("Demo") |> me()
-
-      assert (me_conn() |> as(visitor()) |> in_rehearsal("Demo") |> call()).status == 403
-
-      anonymous =
-        conn(:post, "/api/fleet/gated/dock", Jason.encode!(%{"vesselId" => "v"}))
-        |> put_req_header("content-type", "application/json")
-        |> in_rehearsal("Demo")
-        |> call()
-
-      assert anonymous.status == 403
-    end
-
-    test "overrides are dropped without a permission and limited by one" do
-      start(
-        development_host: false,
-        switching: [override_permission: :narrow, override_roles: ["tester"]]
-      )
+    test "overrides apply only inside a rehearsal that allows them for the caller" do
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
+      admin(tester())
 
       manifest = Cratis.Arc.Application.state(@app).availability.overrides_manifest
       text = Overrides.encode(manifest, %{"audience:Plus" => :on, "audience:Admin" => :off})
 
-      model = fn principal ->
+      model = fn principal, rehearsal ->
         conn(:get, "/.cratis/availability/model")
         |> as(principal)
         |> put_req_header("x-cratis-availability-overrides", text)
+        |> then(&if(rehearsal, do: in_rehearsal(&1, rehearsal), else: &1))
         |> call()
         |> Map.get(:resp_body)
         |> Jason.decode!()
         |> Map.get("overrides")
       end
 
-      assert model.(visitor()) == Overrides.to_wire(Overrides.none())
-      refute_receive {:audited, _}
+      # Production always runs as declared.
+      assert model.(tester(), nil) == Overrides.to_wire(Overrides.none())
+      refute_receive {:audited, %{action: :availability_overrides_used}}
 
-      assert model.(tester()) ==
+      # Staging lets testers narrow.
+      assert model.(tester(), "Staging") ==
                Overrides.to_wire(%Overrides{disabled_audiences: ["Admin"]})
 
       assert_receive {:audited, %{action: :availability_overrides_used, detail: "narrow"}}
+
+      # Demo lets Preview holders widen, and the tester holds no Preview yet.
+      assert model.(tester(), "Demo") == Overrides.to_wire(Overrides.none())
+      Memory.grant({:user, "t"}, "Preview")
+
+      assert model.(tester(), "Demo") ==
+               Overrides.to_wire(%Overrides{
+                 enabled_audiences: ["Plus"],
+                 disabled_audiences: ["Admin"]
+               })
     end
 
-    test "/.cratis/me reports what the caller may switch" do
-      start(
-        development_host: false,
-        switching: [
-          allow_rehearsal_switching: true,
-          rehearsal_roles: ["tester"],
-          override_permission: :widen,
-          override_roles: ["tester"]
-        ]
-      )
+    test "/.cratis/me reports what the caller may switch and the permission it runs with" do
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
+      admin(tester())
 
-      assert {200, %{"switching" => tester_switching}} = me_conn() |> as(tester()) |> me()
+      assert {200, %{"switching" => production}} = me_conn() |> as(tester()) |> me()
 
-      assert tester_switching == %{
+      assert production == %{
                "tenant" => "fixed",
                "rehearsal" => "selectable",
                "user" => "fixed",
-               "overrides" => "widen"
+               "overrides" => "none"
              }
+
+      assert {200, %{"switching" => %{"overrides" => "narrow"}}} =
+               me_conn() |> as(tester()) |> in_rehearsal("Staging") |> me()
 
       assert {200, %{"switching" => visitor_switching}} = me_conn() |> as(visitor()) |> me()
       assert visitor_switching["rehearsal"] == "not-allowed"
       assert visitor_switching["overrides"] == "none"
+    end
+
+    test "the switching options that gave roles are removed" do
+      for removed <- [
+            [rehearsal_roles: ["tester"]],
+            [override_permission: :narrow],
+            [override_roles: ["tester"]]
+          ] do
+        Application.put_env(:cratis_arc, @app, switching: removed)
+
+        assert_raise ArgumentError, ~r/are removed/, fn ->
+          Cratis.Arc.Application.refresh(@app)
+        end
+      end
     end
   end
 
@@ -463,6 +602,7 @@ defmodule Cratis.Arc.RehearsalsTest do
 
       v1 = signed(%{"x-cratis-rehearsal" => "Staging"}, version: "v1", signed: %{}) |> call()
       assert v1.status == 403
+      assert Jason.decode!(v1.resp_body) == %{"refusal" => "not-proven"}
     end
 
     test "a proven rehearsal must be declared" do
@@ -471,7 +611,7 @@ defmodule Cratis.Arc.RehearsalsTest do
     end
 
     test "without a rehearsal the request runs in production and unproven overrides are dropped" do
-      forwarded(switching: [override_permission: :widen])
+      forwarded(switching: [allow_rehearsal_switching: true])
 
       assert {200, %{"rehearsal" => nil}} =
                signed(%{"x-cratis-availability-overrides" => "v1.0123456789abcdef.AQ"},
@@ -496,15 +636,9 @@ defmodule Cratis.Arc.RehearsalsTest do
       assert selectable("purpose=select", tester()).state == :unset
     end
 
-    test "answers what the caller may select and how far it may override" do
-      start(
-        development_host: false,
-        switching: [
-          allow_rehearsal_switching: true,
-          rehearsal_roles: ["tester"],
-          override_permission: :narrow
-        ]
-      )
+    test "answers what the caller may select and how far it may override inside the one asked about" do
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
+      Memory.grant({:user, "t"}, "Admin")
 
       conn = selectable("purpose=select&rehearsal=Staging", tester())
       assert conn.status == 200
@@ -520,32 +654,71 @@ defmodule Cratis.Arc.RehearsalsTest do
                         action: :rehearsal_selection_confirmed,
                         subject: "t",
                         rehearsal: "Staging",
-                        detail: "narrow"
+                        detail: "narrow",
+                        refusal: nil
                       }}
+
+      assert Jason.decode!(selectable("purpose=select", tester()).resp_body) == %{
+               "rehearsals" => ["Demo", "Staging"],
+               "overridePermission" => "none"
+             }
 
       assert Jason.decode!(selectable("purpose=select", visitor()).resp_body) == %{
                "rehearsals" => [],
-               "overridePermission" => "narrow"
+               "overridePermission" => "none"
              }
     end
 
+    test "tells why the rehearsal asked about is refused" do
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
+
+      assert Jason.decode!(selectable("purpose=select&rehearsal=Staging", tester()).resp_body) ==
+               %{
+                 "rehearsals" => ["Demo"],
+                 "overridePermission" => "none",
+                 "refusal" => "not-available"
+               }
+
+      assert_receive {:audited,
+                      %{
+                        action: :rehearsal_selection_refused,
+                        rehearsal: "Staging",
+                        refusal: "not-available"
+                      }}
+
+      body = fn query, principal -> Jason.decode!(selectable(query, principal).resp_body) end
+      assert body.("purpose=select&rehearsal=Demo", visitor())["refusal"] == "forbidden"
+      assert body.("purpose=select&rehearsal=Sealed", tester())["refusal"] == "forbidden"
+      assert body.("purpose=select&rehearsal=Nope", tester())["refusal"] == "undeclared"
+      assert body.("purpose=select&rehearsal=not%20a%20name", tester())["refusal"] == "undeclared"
+    end
+
     test "audits refusals and revalidations that no longer hold, never ones that do" do
-      start(
-        development_host: false,
-        switching: [allow_rehearsal_switching: true, rehearsal_roles: ["tester"]]
-      )
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
 
-      selectable("purpose=select&rehearsal=Staging", visitor())
-      assert_receive {:audited, %{action: :rehearsal_selection_refused, rehearsal: "Staging"}}
+      selectable("purpose=select&rehearsal=Demo", visitor())
 
-      selectable("purpose=revalidate&rehearsal=Staging", visitor())
-      assert_receive {:audited, %{action: :rehearsal_revalidation_refused}}
+      assert_receive {:audited,
+                      %{
+                        action: :rehearsal_selection_refused,
+                        rehearsal: "Demo",
+                        refusal: "forbidden"
+                      }}
 
-      selectable("purpose=revalidate&rehearsal=Staging", tester())
+      selectable("purpose=revalidate&rehearsal=Demo", visitor())
+      assert_receive {:audited, %{action: :rehearsal_revalidation_refused, refusal: "forbidden"}}
+
+      selectable("purpose=revalidate&rehearsal=Demo", tester())
       refute_receive {:audited, _}
 
       selectable("purpose=select&rehearsal=not%20a%20name", visitor())
-      assert_receive {:audited, %{action: :rehearsal_selection_refused, rehearsal: nil}}
+
+      assert_receive {:audited,
+                      %{
+                        action: :rehearsal_selection_refused,
+                        rehearsal: nil,
+                        refusal: "undeclared"
+                      }}
     end
 
     test "needs an authenticated caller and a purpose" do
@@ -557,20 +730,53 @@ defmodule Cratis.Arc.RehearsalsTest do
   end
 
   describe "listing the declared rehearsals" do
-    test "lists them with their presets for tooling" do
-      start([])
-      conn = conn(:get, "/.cratis/rehearsals") |> as(visitor()) |> call()
+    test "lists them with their presets and whether the caller may select each" do
+      start(development_host: false, switching: [allow_rehearsal_switching: true])
+      conn = conn(:get, "/.cratis/rehearsals") |> as(tester()) |> call()
       assert conn.status == 200
 
       assert Jason.decode!(conn.resp_body) == [
-               %{"name" => "Demo", "description" => "", "grants" => [], "suspends" => []},
+               %{
+                 "name" => "Demo",
+                 "description" => "",
+                 "grants" => [],
+                 "suspends" => [],
+                 "access" => "selectable"
+               },
+               %{
+                 "name" => "Sealed",
+                 "description" => "",
+                 "grants" => [],
+                 "suspends" => [],
+                 "access" => "forbidden"
+               },
                %{
                  "name" => "Staging",
                  "description" => "Against partners' test systems",
                  "grants" => ["Plus"],
-                 "suspends" => ["Fleet/Plain"]
+                 "suspends" => ["Fleet/Plain"],
+                 "access" => "not-available"
                }
              ]
+    end
+
+    test "reports every rehearsal forbidden while switching is not allowed, and selectable in development" do
+      access = fn ->
+        conn(:get, "/.cratis/rehearsals")
+        |> as(tester())
+        |> call()
+        |> Map.get(:resp_body)
+        |> Jason.decode!()
+        |> Enum.map(& &1["access"])
+      end
+
+      start(development_host: false)
+      assert access.() == ["forbidden", "forbidden", "forbidden"]
+      stop_supervised!(@app)
+      stop_supervised!(Memory)
+
+      start(development_host: true)
+      assert access.() == ["selectable", "selectable", "selectable"]
     end
 
     test "follows the introspection exposure" do
@@ -602,7 +808,7 @@ defmodule Cratis.Arc.RehearsalsTest do
         )
 
       assert log =~
-               "Audit NonDefaultContextAccepted: subject 'v', tenant '', rehearsal 'Staging', Development"
+               "Audit NonDefaultContextAccepted: subject 'v', tenant '', rehearsal 'Staging', refusal '', Development"
 
       assert log =~ "category=audit"
       assert log =~ "event_id=9106"

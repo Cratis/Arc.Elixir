@@ -11,8 +11,9 @@ defmodule Cratis.Arc.Rehearsals.Resolver do
     4. Behind AuthProxy (signed forwarded identity enabled) without a v3 proof, a rehearsal is refused
        (`:not_proven`) and overrides are dropped: AuthProxy strips these headers from callers.
     5. Any other host asks the switching settings and policy: the rehearsal must be declared (`:undeclared`),
-       rehearsal switching allowed (`:switching_not_allowed`) and the caller allowed (`:not_permitted`). The
-       override permission comes from the policy.
+       rehearsal switching allowed (`:switching_not_allowed`), available to the caller (`:not_available`) and
+       the caller authorized (`:forbidden`). The override permission is the caller's inside that rehearsal;
+       a request in production runs as declared, its overrides are dropped.
 
   Overrides the caller may not apply, or that are sent more than once, are dropped, never refused.
   `x-cratis-branch` is never read.
@@ -22,17 +23,22 @@ defmodule Cratis.Arc.Rehearsals.Resolver do
   alias Cratis.Arc.{Principal, Rehearsals, Switching}
   alias Cratis.Arc.Rehearsals.{Context, Proof}
 
-  @typedoc "Why a rehearsal was refused."
-  @type refusal ::
-          :malformed | :undeclared | :not_proven | :switching_not_allowed | :not_permitted
+  @typedoc "Why a rehearsal was refused, see `t:Cratis.Arc.Rehearsals.refusal/0`."
+  @type refusal :: Rehearsals.refusal()
 
   @doc """
-  Resolves a request. `headers` are its request headers (lowercase names). Returns
+  Resolves a request of a caller in `tenant`. `headers` are its request headers (lowercase names). Returns
   `{:ok, context, overrides_dropped?}` or `{:refused, refusal, requested_rehearsal}`.
   """
-  @spec resolve(module(), [{String.t(), String.t()}], Principal.t(), Proof.t() | nil) ::
+  @spec resolve(
+          module(),
+          [{String.t(), String.t()}],
+          Principal.t(),
+          Proof.t() | nil,
+          String.t() | nil
+        ) ::
           {:ok, Context.t(), boolean()} | {:refused, refusal(), String.t() | nil}
-  def resolve(app, headers, %Principal{} = principal, proof) do
+  def resolve(app, headers, %Principal{} = principal, proof, tenant \\ nil) do
     {requested, malformed?} = header(headers, Rehearsals.rehearsal_header())
     {overrides, overrides_malformed?} = header(headers, Rehearsals.overrides_header())
     overrides = if overrides_malformed?, do: nil, else: overrides
@@ -60,17 +66,14 @@ defmodule Cratis.Arc.Rehearsals.Resolver do
           else: {:refused, :not_proven, requested}
 
       true ->
-        by_policy(app, principal, requested, overrides, overrides_malformed?)
+        by_policy(app, principal, tenant, requested, overrides, overrides_malformed?)
     end
   end
 
-  defp by_policy(app, principal, requested, overrides, overrides_malformed?) do
-    permission = Switching.override_permission(app, principal)
-
+  defp by_policy(app, principal, tenant, requested, overrides, overrides_malformed?) do
     cond do
       requested == nil ->
-        trust = if overrides == nil, do: :default, else: :policy
-        accept(app, nil, overrides, permission, trust, overrides_malformed?)
+        accept(app, nil, nil, :none, :default, overrides != nil or overrides_malformed?)
 
       Rehearsals.fetch(app, requested) == :error ->
         {:refused, :undeclared, requested}
@@ -80,10 +83,16 @@ defmodule Cratis.Arc.Rehearsals.Resolver do
 
       true ->
         {:ok, rehearsal} = Rehearsals.fetch(app, requested)
+        caller = Switching.caller(app, principal, tenant)
 
-        if Switching.can_select_rehearsal?(app, principal, rehearsal),
-          do: accept(app, rehearsal.name, overrides, permission, :policy, overrides_malformed?),
-          else: {:refused, :not_permitted, requested}
+        case Switching.refusal_for(app, caller, rehearsal) do
+          nil ->
+            permission = Switching.override_permission(app, caller, rehearsal)
+            accept(app, rehearsal.name, overrides, permission, :policy, overrides_malformed?)
+
+          refusal ->
+            {:refused, refusal, requested}
+        end
     end
   end
 

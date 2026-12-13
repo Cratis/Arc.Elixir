@@ -16,7 +16,7 @@ defmodule Cratis.Arc.Rehearsals.Admission do
   @spec admit(Plug.Conn.t(), module(), Cratis.Arc.Principal.t(), String.t() | nil, term()) ::
           {:ok, Context.t()} | {:refused, Resolver.refusal()}
   def admit(conn, app, principal, tenant, proof) do
-    case Resolver.resolve(app, conn.req_headers, principal, proof) do
+    case Resolver.resolve(app, conn.req_headers, principal, proof, tenant) do
       {:ok, context, dropped?} ->
         if dropped?,
           do:
@@ -33,8 +33,24 @@ defmodule Cratis.Arc.Rehearsals.Admission do
           "A request to '#{conn.request_path}' asked for the rehearsal #{inspect(requested)} and was refused: #{refusal}"
         )
 
+        refused(app, principal, tenant, requested, refusal)
         {:refused, refusal}
     end
+  end
+
+  # An anonymous caller, or a header that cannot name a rehearsal, could otherwise write arbitrary entries into the
+  # audit trail.
+  defp refused(_app, _principal, _tenant, _requested, :malformed), do: :ok
+  defp refused(_app, %{authenticated?: false}, _tenant, _requested, _refusal), do: :ok
+
+  defp refused(app, principal, tenant, requested, refusal) do
+    Audit.record(app, %Audit.Record{
+      action: :rehearsal_selection_refused,
+      subject: principal.id,
+      tenant: tenant,
+      rehearsal: if(Cratis.Arc.Rehearsals.valid_name?(requested), do: requested),
+      refusal: Cratis.Arc.Rehearsals.refusal_to_wire(refusal)
+    })
   end
 
   # The overrides as far as the caller may apply them. They never fail the request.
