@@ -18,6 +18,10 @@ defmodule Cratis.Arc.MongoDB.Watch do
   `Cratis.Arc.MongoDB.Watcher`. A change to a watched collection re-runs the query; bursts are debounced
   by `Cratis.Arc.Subscription`. Observation is not an event log: it says *that* the collection changed, and
   the query decides what to send. It needs a replica set or a sharded cluster.
+
+  In a rehearsal a subscription also follows the rehearsal's collection and the tombstones the rehearsal keeps
+  in its event store database, so a change to what the rehearsal sees re-runs the query, see
+  `Cratis.Arc.MongoDB.Overlay`.
   """
 
   @behaviour Cratis.Arc.Watch
@@ -36,15 +40,16 @@ defmodule Cratis.Arc.MongoDB.Watch do
         )
 
     collection = Cratis.Arc.MongoDB.collection(ctx, document)
-    key = {collection.connection, collection.database, collection.name}
-    {:ok, _} = Registry.register(registry(ctx.application), key, document)
+    watched = watched(collection)
+    keys = Enum.map(watched, &{&1.connection, &1.database, &1.name})
+    for key <- keys, do: {:ok, _} = Registry.register(registry(ctx.application), key, document)
 
-    case Cratis.Arc.MongoDB.Watcher.ensure(collection) do
+    case ensure(watched) do
       :ok ->
-        {:ok, {ctx.application, key}}
+        {:ok, {ctx.application, keys}}
 
       {:error, reason} ->
-        Registry.unregister(registry(ctx.application), key)
+        unsubscribe({ctx.application, keys})
         {:error, reason}
     end
   rescue
@@ -52,8 +57,38 @@ defmodule Cratis.Arc.MongoDB.Watch do
   end
 
   @impl true
-  def unsubscribe({app, key}) do
-    Registry.unregister(registry(app), key)
+  def unsubscribe({app, keys}) do
+    for key <- List.wrap(keys), do: Registry.unregister(registry(app), key)
     :ok
+  end
+
+  # Production's collection and, in a rehearsal, the rehearsal's collection and the tombstones of each layer.
+  defp watched(%Cratis.Arc.MongoDB.Collection{overlay: []} = collection), do: [collection]
+
+  defp watched(collection) do
+    tombstones = Cratis.Arc.MongoDB.Options.fetch!(collection.app).tombstones
+
+    layers =
+      Enum.flat_map(collection.overlay, fn layer ->
+        own = %{collection | name: Cratis.Arc.MongoDB.Overlay.name_in(collection.name, layer)}
+
+        case tombstones.location(collection, layer) do
+          {database, name} -> [own, %{collection | database: database, name: name}]
+          nil -> [own]
+        end
+      end)
+
+    Enum.uniq_by([collection | layers], &{&1.database, &1.name})
+  end
+
+  defp ensure(collections) do
+    collections
+    |> Enum.uniq_by(& &1.database)
+    |> Enum.reduce_while(:ok, fn collection, :ok ->
+      case Cratis.Arc.MongoDB.Watcher.ensure(collection) do
+        :ok -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
   end
 end

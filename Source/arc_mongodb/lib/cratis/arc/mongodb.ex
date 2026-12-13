@@ -56,6 +56,12 @@ defmodule Cratis.Arc.MongoDB do
   Wherever a function takes a `collection`, it accepts a `Cratis.Arc.MongoDB.Collection` or the pair
   `{context, document_module}`, which is resolved for you.
 
+  ## Rehearsals
+
+  In a [rehearsal](`Cratis.Arc.Rehearsals`), the reads (`all/2`, `find/3`, `find_one/3`, `find_by_id/2`,
+  `count/2` and `page/3`) see the rehearsal's documents over production's, the way Chronicle projects the read
+  models of a rehearsal, see `Cratis.Arc.MongoDB.Overlay`. Writes go to production's collection.
+
   ## Tenancy
 
   The tenant is `ctx.tenant` (see `Cratis.Arc.Tenancy`). The default tenant uses the configured
@@ -65,7 +71,7 @@ defmodule Cratis.Arc.MongoDB do
   credentials of their own.
   """
 
-  alias Cratis.Arc.MongoDB.{Codec, Collection, Connections}
+  alias Cratis.Arc.MongoDB.{Codec, Collection, Connections, Overlay}
 
   @type scope :: Collection.t() | {Cratis.Arc.Context.t(), module()}
 
@@ -117,7 +123,8 @@ defmodule Cratis.Arc.MongoDB do
           database: connection.database,
           name: Codec.collection_name(document, options.naming_policy),
           document: document,
-          policy: options.naming_policy
+          policy: options.naming_policy,
+          overlay: Overlay.of(ctx)
         }
 
       {:error, reason} ->
@@ -167,6 +174,12 @@ defmodule Cratis.Arc.MongoDB do
     c = resolve(scope)
     query = Codec.filter(c.document, filter, c.policy)
 
+    if c.overlay == [],
+      do: find_in(c, query, opts),
+      else: find_overlaid(c, query, opts)
+  end
+
+  defp find_in(c, query, opts) do
     driver_opts =
       [database: c.database]
       |> put_if(:sort, Codec.sort(c.document, opts[:sort], c.policy))
@@ -178,6 +191,37 @@ defmodule Cratis.Arc.MongoDB do
     |> Enum.map(&Codec.from_document(&1, c.document, c.policy))
   end
 
+  defp find_overlaid(c, query, opts) do
+    stages =
+      [%{"$match" => query}]
+      |> append_if(Codec.sort(c.document, opts[:sort], c.policy), &%{"$sort" => &1})
+      |> append_if(opts[:skip], &%{"$skip" => &1})
+      |> append_if(opts[:limit], &%{"$limit" => &1})
+
+    c
+    |> overlaid(stages)
+    |> Enum.map(&Codec.from_document(&1, c.document, c.policy))
+  end
+
+  # An aggregation over the overlay of a collection: its stages, then `stages`.
+  defp overlaid(c, stages) do
+    options = Cratis.Arc.MongoDB.Options.fetch!(c.app)
+    removed = Enum.map(c.overlay, &Overlay.ids(c, options.tombstones.removed(c, &1)))
+
+    case Mongo.aggregate(
+           c.topology,
+           c.name,
+           Overlay.stages(c.name, c.overlay, removed) ++ stages,
+           database: c.database
+         ) do
+      {:error, error} -> raise error
+      cursor -> Enum.to_list(cursor)
+    end
+  end
+
+  defp append_if(stages, nil, _stage), do: stages
+  defp append_if(stages, value, stage), do: stages ++ [stage.(value)]
+
   @doc "The first document matching `filter`, or `nil`."
   @spec find_one(scope(), map() | keyword() | nil, keyword()) :: struct() | nil
   def find_one(scope, filter, opts \\ []),
@@ -188,6 +232,15 @@ defmodule Cratis.Arc.MongoDB do
   def find_by_id(scope, id) do
     c = resolve(scope)
 
+    if c.overlay == [],
+      do: find_by_id_in(c, id),
+      else:
+        c
+        |> find_overlaid(%{"_id" => Codec.encode_id(c.document, id, c.policy)}, limit: 1)
+        |> List.first()
+  end
+
+  defp find_by_id_in(c, id) do
     case Mongo.find_one(c.topology, c.name, %{"_id" => Codec.encode_id(c.document, id, c.policy)},
            database: c.database
          ) do
@@ -225,10 +278,20 @@ defmodule Cratis.Arc.MongoDB do
   @spec count(scope(), map() | keyword() | nil) :: non_neg_integer()
   def count(scope, filter \\ %{}) do
     c = resolve(scope)
+    query = Codec.filter(c.document, filter, c.policy)
 
-    case Mongo.count_documents(c.topology, c.name, Codec.filter(c.document, filter, c.policy),
-           database: c.database
-         ) do
+    if c.overlay == [] do
+      count_in(c, query)
+    else
+      case overlaid(c, [%{"$match" => query}, %{"$count" => "count"}]) do
+        [%{"count" => count}] -> count
+        [] -> 0
+      end
+    end
+  end
+
+  defp count_in(c, query) do
+    case Mongo.count_documents(c.topology, c.name, query, database: c.database) do
       {:ok, count} -> count
       {:error, error} -> raise error
     end

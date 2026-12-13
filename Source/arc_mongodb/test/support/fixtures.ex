@@ -44,5 +44,6 @@ end
 defmodule MongoFixtures.App do
   use Cratis.Arc.Application,
     otp_app: :cratis_arc_mongodb,
-    artifacts: [MongoFixtures.Books.Listing.Books]
+    artifacts: [MongoFixtures.Books.Listing.Books],
+    rehearsals: [[name: "Staging"]]
 end
