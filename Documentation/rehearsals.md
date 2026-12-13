@@ -276,7 +276,43 @@ def handle(%OrderPlaced{} = event, event_context) do
 end
 ```
 
-A rehearsal the application no longer declares still runs as that rehearsal, with production's configuration. An event of production, or of a branch of production, runs in production.
+A rehearsal the application no longer declares still runs as that rehearsal, with production's configuration. An event of production runs in production, and an event of a branch runs in that branch, see [Branches](#branches).
+
+### Branches
+
+A branch is a temporary fork of the event store for long-running processes and simulations: what is appended in it stays out of production until it is merged. `Cratis.Arc.Branches` starts and manages branches; it is the counterpart of `IBranches` in Arc for .NET:
+
+```elixir
+def simulate(ctx, simulation_id, product_id, price) do
+  lease = Cratis.Chronicle.Branches.BranchLease.new([hour: 4], [day: 1])
+  {:ok, branch} = Cratis.Arc.Branches.start(ctx, "Simulation", simulation_id, lease, tags: ["pricing"])
+
+  Cratis.Arc.execute(MyApp.Arc, %ChangePrice{product_id: product_id, price: price}, branch: branch)
+  {:ok, branch}
+end
+```
+
+- The name says what kind of work the branch holds, and the id is the application's own, unique among the branches with the name. `get/3` finds a branch by them and `get_open/2` lists the open branches with a name.
+- The lease is required: there is no default. `renew/1` renews it, `discard/1` ends the branch, and `merge/2` merges its events into its origin and ends it. `merge_rehearsal/3` merges a rehearsal that allows it into production.
+- Every function works on the branch catalog of the production namespace of the tenant the context works in.
+- A branch started while the work runs in a rehearsal is a branch of that rehearsal and sees the rehearsal, not production. The rehearsal is registered with its merge setting first. `rehearsal:` starts a branch of another rehearsal.
+- Work that runs in a branch cannot start another one. `start/5` returns `{:error, %Cratis.Arc.Branches.BranchCannotStartInABranch{}}`.
+- A caller never selects a branch: Arc ignores the `x-cratis-branch` header.
+
+Code enters a branch with `Cratis.Arc.Branches.enter/2`, or with the `branch:` option of `Cratis.Arc.context/2`, `Cratis.Arc.execute/3` and `Cratis.Arc.query/5`:
+
+- `ctx.chronicle` addresses the branch's namespace, `{namespace}~main~{branch}` for a branch of production and `{namespace}~{rehearsal}~{branch}` for a branch of a rehearsal. Commands append to the branch, and Chronicle read models read through `ctx.chronicle` read the branch over its origin.
+- The work runs in the branch's origin: production, or the rehearsal with its configuration.
+- `cratis_arc_mongodb` reads see the branch's read models over its origin's, less what the branch removed. A branch of production reads production as it was when the branch was started, its fork point. A branch of a rehearsal reads the rehearsal under the branch's own documents, where Chronicle keeps what the rehearsal changed or created since the fork out of the branch. See [MongoDB](mongodb.md#rehearsals-and-branches).
+
+```elixir
+def simulated_prices(ctx, simulation_id) do
+  {:ok, branch} = Cratis.Arc.Branches.get(ctx, "Simulation", simulation_id)
+  Cratis.Arc.MongoDB.all({Cratis.Arc.Branches.enter(ctx, branch), Price})
+end
+```
+
+No reactor runs in a branch unless it opts in for the branch name (`runs_in_branch:`) on a Chronicle client started for the branch with the `:branch` option. Such a reactor builds its context with `Cratis.Arc.context(MyApp.Arc, event_context: event_context)`, which enters the branch the event was appended in. Arc finds the branch in Chronicle's catalog to know its fork point.
 
 ## Auditing switching
 

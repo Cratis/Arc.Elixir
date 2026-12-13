@@ -51,7 +51,8 @@ defmodule Cratis.Arc.Rehearsals do
 
   A request that asks for a rehearsal it may not use is refused with `403` and the body
   `{"refusal": "not-available" | "forbidden" | "switching-not-allowed" | "undeclared" | "not-proven"}`, never
-  run in production instead. `x-cratis-branch` is never read.
+  run in production instead. `x-cratis-branch` is never read: only code enters a branch, see
+  `Cratis.Arc.Branches`.
 
   Code reads the rehearsal from the context: `Cratis.Arc.Rehearsals.name(ctx)`. Work outside a request enters
   one with `Cratis.Arc.context(MyApp.Arc, rehearsal: "Staging")`.
@@ -304,23 +305,27 @@ defmodule Cratis.Arc.Rehearsals do
   What a reactor handling an event runs in: the rehearsal the event was appended in, from its
   `Cratis.Chronicle.Events.EventContext` (`:rehearsal`, or the namespace when the kernel did not report it).
   A rehearsal the application no longer declares still runs as that rehearsal, with production's configuration
-  and availability. An event of production, or of a branch of production, runs in production.
+  and availability. An event of production, or of a branch of production, runs in production; the branch itself
+  is entered by `Cratis.Arc.context/2`, see `Cratis.Arc.Branches`.
   """
   @spec of_event(module(), map()) :: Context.t()
-  def of_event(app, %{} = event_context) do
-    case event_rehearsal(event_context) do
-      nil ->
-        Context.production()
+  def of_event(app, %{} = event_context), do: running_as(app, event_rehearsal(event_context))
 
-      name ->
-        rehearsal =
-          case fetch(app, name) do
-            {:ok, rehearsal} -> rehearsal
-            :error -> %Rehearsal{name: name}
-          end
+  @doc """
+  What work Chronicle recorded in a rehearsal runs in, by the rehearsal's name (any case): the declared
+  rehearsal, or a rehearsal the application no longer declares as itself, entered in code. `nil` is production.
+  """
+  @spec running_as(module(), String.t() | nil) :: Context.t()
+  def running_as(_app, nil), do: Context.production()
 
-        %Context{rehearsal: rehearsal, trust: :scope}
-    end
+  def running_as(app, name) when is_binary(name) do
+    rehearsal =
+      case fetch(app, name) do
+        {:ok, rehearsal} -> rehearsal
+        :error -> %Rehearsal{name: name}
+      end
+
+    %Context{rehearsal: rehearsal, trust: :scope}
   end
 
   @doc false

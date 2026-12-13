@@ -31,6 +31,7 @@ defmodule Cratis.Arc do
 
     * `:principal`, `:tenant`, `:correlation_id`, `:causation_id`, `:metadata` - context values
     * `:rehearsal` - the name of a declared rehearsal to run in, see `Cratis.Arc.Rehearsals`
+    * `:branch` - a `Cratis.Chronicle.Branches.Branch` to run in, see `Cratis.Arc.Branches`
     * `:validate_only` - authorize and validate without handling
   """
   @spec execute(module(), struct() | {module(), map()}, keyword()) :: CommandResult.t()
@@ -89,12 +90,17 @@ defmodule Cratis.Arc do
   rehearsal (`Cratis.Arc.Rehearsals.of_event/2`) and the correlation id, unless the options give them. Commands
   run with it append in the event's tenant and rehearsal.
 
-  In a rehearsal, `ctx.chronicle` addresses the rehearsal's namespace, see `Cratis.Arc.Chronicle.Rehearsals`.
+  `:branch` enters a `Cratis.Chronicle.Branches.Branch` with `Cratis.Arc.Branches.enter/2`: the context runs in the
+  branch and its origin. An event appended in a branch enters that branch.
+
+  In a rehearsal, `ctx.chronicle` addresses the rehearsal's namespace, see `Cratis.Arc.Chronicle.Rehearsals`, and
+  in a branch the branch's namespace.
   """
   @spec context(module(), keyword()) :: Context.t()
   def context(application, opts \\ []) do
     chronicle = Cratis.Arc.Application.state(application).config[:chronicle]
     opts = from_event(application, chronicle, opts)
+    {branch, opts} = Keyword.pop(opts, :branch)
 
     opts =
       case Keyword.get(opts, :rehearsal) do
@@ -110,7 +116,10 @@ defmodule Cratis.Arc do
       |> Cratis.Arc.Tenancy.chronicle_options(base.tenant)
       |> Cratis.Arc.Chronicle.Rehearsals.scope(base.rehearsal)
 
-    %{base | chronicle: chronicle}
+    case branch do
+      nil -> %{base | chronicle: chronicle}
+      branch -> Cratis.Arc.Branches.enter(%{base | chronicle: chronicle}, branch)
+    end
   end
 
   defp from_event(application, chronicle, opts) do
@@ -124,12 +133,24 @@ defmodule Cratis.Arc do
           Cratis.Arc.Rehearsals.of_event(application, event)
         end)
         |> Keyword.put_new_lazy(:tenant, fn -> tenant_of(namespace, chronicle || []) end)
+        |> put_branch(chronicle, event)
         |> then(fn opts ->
           case Map.get(event, :correlation_id) do
             id when is_binary(id) and id != "" -> Keyword.put_new(opts, :correlation_id, id)
             _none -> opts
           end
         end)
+    end
+  end
+
+  defp put_branch(opts, chronicle, event) do
+    if Keyword.has_key?(opts, :branch) do
+      opts
+    else
+      case Cratis.Arc.Branches.of_event(chronicle, event) do
+        nil -> opts
+        branch -> Keyword.put(opts, :branch, branch)
+      end
     end
   end
 

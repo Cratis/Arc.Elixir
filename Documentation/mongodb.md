@@ -144,7 +144,7 @@ The query re-runs when the collection changes, with the tenant of each subscript
 
 `Cratis.Arc.Watch` is the behaviour behind this: any module can be a source of changes for `watch:`.
 
-## Rehearsals
+## Rehearsals and branches
 
 In a [rehearsal](rehearsals.md), a read sees the rehearsal's documents over production's, the way Chronicle projects the read models of a rehearsal. `all`, `find`, `find_one`, `find_by_id`, `count` and `page` overlay the collection; nothing changes in your queries:
 
@@ -152,7 +152,18 @@ In a [rehearsal](rehearsals.md), a read sees the rehearsal's documents over prod
 - What the rehearsal removed from production's documents it records as tombstones in its own event store database, `{database}+es+{namespace}~{rehearsal}` (the namespace is the tenant, `Default` for the default tenant), collection `branch-tombstones`.
 - A read runs as one aggregation: production's documents less the removed ones, the rehearsal's collection over them (`$unionWith`, one document per `_id`, the rehearsal's first), then the filter, sorting and paging of the read.
 
-An observable query in a rehearsal also follows the rehearsal's collection and its tombstones. Writes, indexes and change streams of your own work on production's collection. When Chronicle's event store databases are named differently, for example with a database prefix, configure `tombstones:` with a module implementing `Cratis.Arc.MongoDB.Tombstones`. Reads need MongoDB 4.4 or later (`$unionWith`).
+In a [branch](rehearsals.md#branches), entered with `Cratis.Arc.Branches.enter/2`, a read sees the branch's documents over its origin's:
+
+| Branch of | Layers, nearest first | Collections |
+| --- | --- | --- |
+| Production | the branch, over production as it was at the branch's fork point | `books~{branch}` |
+| A rehearsal | the branch, then the rehearsal | `books~{rehearsal}~{branch}`, `books~{rehearsal}` |
+
+- `{branch}` is the branch's suffix: the first 10 characters of the lowercase base32 SHA-256 of its id (`Cratis.Arc.Branches.suffix/1`).
+- For a branch of production, production's documents count only when Chronicle last changed them at or before the fork point (`__lastHandledEventSequenceNumber`). Chronicle copies the version at the fork point into the branch before production changes it.
+- A branch records what it removed as tombstones in the collection `branch-tombstones~{branch}` of its origin's event store database: `{database}+es+{namespace}` for a branch of production, `{database}+es+{namespace}~{rehearsal}` for a branch of a rehearsal. A layer's documents also drop what a nearer layer removed.
+
+An observable query in a rehearsal or branch also follows each layer's collection and its tombstones. Requests never run in a branch, so this applies to a subscription your code starts with a context in a branch. Writes, indexes and change streams of your own work on production's collection. When Chronicle's event store databases are named differently, for example with a database prefix, configure `tombstones:` with a module implementing `Cratis.Arc.MongoDB.Tombstones`. Reads need MongoDB 4.4 or later (`$unionWith`).
 
 ## Test
 
