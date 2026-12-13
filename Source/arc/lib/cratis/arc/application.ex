@@ -348,6 +348,13 @@ defmodule Cratis.Arc.Application do
         else: []
     end
 
+    # Remembers which rehearsals are registered with Chronicle, and registers the declared ones at startup.
+    defp rehearsal_children(app) do
+      if Cratis.Arc.Rehearsals.all(app) == [],
+        do: [],
+        else: [{Cratis.Arc.Chronicle.Rehearsals, app}]
+    end
+
     @impl true
     def init(app) do
       Cratis.Arc.Application.refresh(app)
@@ -360,7 +367,7 @@ defmodule Cratis.Arc.Application do
         {DynamicSupervisor, name: Cratis.Arc.Notifier.subscriptions(app), strategy: :one_for_one}
       ]
 
-      children = children ++ availability_children(app)
+      children = children ++ availability_children(app) ++ rehearsal_children(app)
 
       Elixir.Supervisor.init(children, strategy: :one_for_one)
     end

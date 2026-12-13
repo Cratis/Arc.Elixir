@@ -301,6 +301,41 @@ defmodule Cratis.Arc.Rehearsals do
   end
 
   @doc """
+  What a reactor handling an event runs in: the rehearsal the event was appended in, from its
+  `Cratis.Chronicle.Events.EventContext` (`:rehearsal`, or the namespace when the kernel did not report it).
+  A rehearsal the application no longer declares still runs as that rehearsal, with production's configuration
+  and availability. An event of production, or of a branch of production, runs in production.
+  """
+  @spec of_event(module(), map()) :: Context.t()
+  def of_event(app, %{} = event_context) do
+    case event_rehearsal(event_context) do
+      nil ->
+        Context.production()
+
+      name ->
+        rehearsal =
+          case fetch(app, name) do
+            {:ok, rehearsal} -> rehearsal
+            :error -> %Rehearsal{name: name}
+          end
+
+        %Context{rehearsal: rehearsal, trust: :scope}
+    end
+  end
+
+  @doc false
+  @spec event_rehearsal(map()) :: String.t() | nil
+  def event_rehearsal(%{} = event_context) do
+    case Map.get(event_context, :rehearsal) do
+      name when is_binary(name) and name != "" ->
+        name
+
+      _none ->
+        Cratis.Arc.Chronicle.Rehearsals.rehearsal_of(Map.get(event_context, :namespace))
+    end
+  end
+
+  @doc """
   Whether the application runs on a development host, where rehearsals and overrides are accepted as sent and
   user switching is possible. The `:development_host` option decides: `:auto` (default) under Mix in `:dev`,
   `true` or `false` outright. A release is never a development host unless told so.

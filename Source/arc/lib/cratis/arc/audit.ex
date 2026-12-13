@@ -5,7 +5,8 @@ defmodule Cratis.Arc.Audit do
   @moduledoc """
   Switching what a request runs in is audited. Arc records each action through the audit module of the
   application, `audit: MyApp.Audit` (a module implementing this behaviour), by default
-  `Cratis.Arc.Audit.Logging`: a structured log entry and telemetry.
+  `Cratis.Arc.Audit.Logging`: a structured log entry and telemetry. `Cratis.Arc.Audit.Chronicle` also appends each
+  action to Chronicle.
 
   | Action | Event id | When |
   | --- | --- | --- |
@@ -71,15 +72,20 @@ defmodule Cratis.Arc.Audit do
   @doc "Records an action through the application's audit module. A failure is logged, never raised."
   @spec record(module(), Record.t()) :: :ok
   def record(app, %Record{} = record) do
-    module(app).record(record)
+    module(app).record(%{record | application: app})
     :ok
   rescue
-    exception ->
-      Logger.error(
-        "The audited action #{event_name(record.action)} could not be recorded: #{Exception.message(exception)}",
-        category: :audit
-      )
+    exception -> not_recorded(record, Exception.message(exception))
+  catch
+    :exit, reason -> not_recorded(record, inspect(reason))
+  end
 
-      :ok
+  defp not_recorded(record, reason) do
+    Logger.error(
+      "The audited action #{event_name(record.action)} could not be recorded: #{reason}",
+      category: :audit
+    )
+
+    :ok
   end
 end

@@ -133,8 +133,11 @@ defmodule Cratis.Arc.MixProject do
           Cratis.Arc.Audit,
           Cratis.Arc.Audit.Record,
           Cratis.Arc.Audit.Logging,
-          Cratis.Arc.Audit.Telemetry
+          Cratis.Arc.Audit.Telemetry,
+          Cratis.Arc.Audit.Chronicle,
+          Cratis.Arc.Chronicle.Rehearsals
         ],
+        "Audit events": [~r/^Cratis\.Arc\.Audit\.Events\./],
         Phoenix: [Cratis.Arc.LiveView, Cratis.Arc.LiveView.Form],
         "Proxy generation": [Cratis.Arc.ProxyGenerator],
         Testing: [Cratis.Arc.Test]

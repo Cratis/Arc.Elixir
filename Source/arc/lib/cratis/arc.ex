@@ -83,10 +83,18 @@ defmodule Cratis.Arc do
   @doc """
   Builds a context for `application` from the given options. `:rehearsal` enters a declared rehearsal by name
   (or takes a `Cratis.Arc.Rehearsals.Context`); without it the context is production.
+
+  `:event_context` builds the context of a reactor handling an event: a
+  `Cratis.Chronicle.Events.EventContext` gives the tenant (the namespace the event was appended in), the
+  rehearsal (`Cratis.Arc.Rehearsals.of_event/2`) and the correlation id, unless the options give them. Commands
+  run with it append in the event's tenant and rehearsal.
+
+  In a rehearsal, `ctx.chronicle` addresses the rehearsal's namespace, see `Cratis.Arc.Chronicle.Rehearsals`.
   """
   @spec context(module(), keyword()) :: Context.t()
   def context(application, opts \\ []) do
     chronicle = Cratis.Arc.Application.state(application).config[:chronicle]
+    opts = from_event(application, chronicle, opts)
 
     opts =
       case Keyword.get(opts, :rehearsal) do
@@ -96,6 +104,45 @@ defmodule Cratis.Arc do
       end
 
     base = Context.new(Keyword.merge([application: application, chronicle: chronicle], opts))
-    %{base | chronicle: Cratis.Arc.Tenancy.chronicle_options(base.chronicle, base.tenant)}
+
+    chronicle =
+      base.chronicle
+      |> Cratis.Arc.Tenancy.chronicle_options(base.tenant)
+      |> Cratis.Arc.Chronicle.Rehearsals.scope(base.rehearsal)
+
+    %{base | chronicle: chronicle}
   end
+
+  defp from_event(application, chronicle, opts) do
+    case Keyword.pop(opts, :event_context) do
+      {nil, opts} ->
+        opts
+
+      {%{namespace: namespace} = event, opts} ->
+        opts
+        |> Keyword.put_new_lazy(:rehearsal, fn ->
+          Cratis.Arc.Rehearsals.of_event(application, event)
+        end)
+        |> Keyword.put_new_lazy(:tenant, fn -> tenant_of(namespace, chronicle || []) end)
+        |> then(fn opts ->
+          case Map.get(event, :correlation_id) do
+            id when is_binary(id) and id != "" -> Keyword.put_new(opts, :correlation_id, id)
+            _none -> opts
+          end
+        end)
+    end
+  end
+
+  # The tenant whose namespace an event was appended in: none for the namespace the application works in by
+  # default.
+  defp tenant_of(namespace, chronicle) when is_binary(namespace) and namespace != "" do
+    production = Cratis.Arc.Chronicle.Rehearsals.production_of(namespace)
+
+    if Cratis.Arc.Tenancy.default?(production) or
+         production == Cratis.Arc.Chronicle.Rehearsals.production_namespace(chronicle),
+       do: nil,
+       else: production
+  end
+
+  defp tenant_of(_namespace, _chronicle), do: nil
 end

@@ -39,7 +39,7 @@ config :my_app, MyApp.Arc, introspection: :authenticated
 | `switching` | `[]` (everything off) | What callers may switch: `allow_tenant_switching:`, `allow_rehearsal_switching:` and `policy:`. See [Switching settings](rehearsals.md#switching-settings) |
 | `development_host` | `:auto` | Whether this is a development host, where a rehearsal and availability overrides are accepted as sent: `:auto` (under Mix in `:dev`, never in a release), `true` or `false` |
 | `rehearsal_configuration` | `[]` | Configuration keys of the OTP application that integrations read per rehearsal, reported at startup when a rehearsal has none of its own. See [Configuration per rehearsal](rehearsals.md#configuration-per-rehearsal) |
-| `audit` | `Cratis.Arc.Audit.Logging` | The `Cratis.Arc.Audit` module that records switching. See [Auditing switching](rehearsals.md#auditing-switching) |
+| `audit` | `Cratis.Arc.Audit.Logging` | The `Cratis.Arc.Audit` module that records switching; `Cratis.Arc.Audit.Chronicle` also appends to Chronicle. See [Auditing switching](rehearsals.md#auditing-switching) |
 | `localization` | not set | UI language policy; see [Localization](localization.md) |
 | `message_catalogs` | `[]` | Application message catalogs registered at startup; see [Localization](localization.md) |
 | `mongodb` | none | The MongoDB options of `cratis_arc_mongodb`, see [MongoDB](mongodb.md) |

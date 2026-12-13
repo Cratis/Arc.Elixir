@@ -3,7 +3,8 @@
 
 defmodule Cratis.Arc.Chronicle do
   @moduledoc """
-  Appends the events a command returned to Chronicle.
+  Appends the events a command returned to Chronicle: to production, or to the event store of the
+  [rehearsal](`Cratis.Arc.Chronicle.Rehearsals`) the command runs in, registered with its merge setting first.
 
   Events are grouped by event source id, in the order returned, and each group is appended
   atomically (`Cratis.Chronicle.append_with_result/3` for one event, `append_many_with_result/3` for several). Constraint and concurrency violations
@@ -44,6 +45,7 @@ defmodule Cratis.Arc.Chronicle do
          ]}
 
       {:ok, pairs} ->
+        Cratis.Arc.Chronicle.Rehearsals.ensure_registered(ctx)
         pairs |> Enum.reverse() |> group() |> append_groups(ctx)
     end
   end

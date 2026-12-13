@@ -87,3 +87,16 @@ defmodule ArcRehearsals.TesterPolicy do
   def override_permission(caller, _rehearsal),
     do: if("tester" in caller.principal.roles, do: :narrow, else: :none)
 end
+
+defmodule ArcRehearsals.ChronicleApp do
+  @moduledoc false
+  # Appends through the client ArcRehearsals.Chronicle; Staging may be merged into production, Demo not.
+  use Cratis.Arc.Application,
+    otp_app: :cratis_arc,
+    artifacts: [ArcFixtures.Authors.Registration.RegisterAuthor],
+    chronicle: [client: ArcRehearsals.Chronicle],
+    rehearsals: [
+      [name: "Staging", chronicle: [allow_merge: true]],
+      [name: "Demo"]
+    ]
+end

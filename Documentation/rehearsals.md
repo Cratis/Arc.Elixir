@@ -11,7 +11,7 @@ A rehearsal is that stage inside the production deployment. The application decl
 | --- | --- |
 | Configuration | Values set for the rehearsal; production values apply when none is set |
 | Availability | A preset of granted audiences and suspended parts, on top of production |
-| Data | An isolated event store, with read models overlaying production's. Not yet in Arc for Elixir, see [Limits and gaps](limits-and-gaps.md) |
+| Data | An isolated event store, with read models overlaying production's, see [Data](#data) |
 
 The word "environment" is deliberately not used. It names a deployment target, which is exactly what a rehearsal is not.
 
@@ -227,6 +227,57 @@ List the keys your integrations read in `rehearsal_configuration:`. When the app
 config :my_app, MyApp.Arc, rehearsal_configuration: [MyApp.PartnerApi]
 ```
 
+## Data
+
+A rehearsal has its own event store in Chronicle. Its read models overlay production's: a read in the rehearsal sees the rehearsal's own documents over production's, and production never sees the rehearsal's.
+
+### Events
+
+In a rehearsal, `ctx.chronicle` addresses the namespace Chronicle keeps the rehearsal as: the tenant's namespace followed by `~` and the rehearsal's name in lowercase, such as `Default~staging` or `acme~staging`. So:
+
+- The events a command returns are appended to the rehearsal's event store, and Chronicle records the rehearsal in their `EventContext.rehearsal`.
+- Read models read through `ctx.chronicle` (`Cratis.Chronicle.read_model/3`, `Cratis.Chronicle.all/2`) read the rehearsal over production.
+- Production's event store is never touched.
+
+Before Arc appends in a rehearsal it registers the rehearsal in that namespace with Chronicle, once per client, namespace and rehearsal, with its merge setting. When the application starts it registers every declared rehearsal in the namespace of its Chronicle client, once that client has started; start the client before the Arc application. A failed registration is logged and tried again on the next append. Chronicle registers a rehearsal on its first append anyway, with merging off, so the work goes on.
+
+Merging is off unless the rehearsal allows it:
+
+```elixir
+rehearsals: [
+  [name: "Staging", chronicle: [allow_merge: true]]
+]
+```
+
+See `Cratis.Arc.Chronicle.Rehearsals`.
+
+### Reactors and reducers
+
+A Chronicle client observes the namespace it was started for. Start one client per declared rehearsal next to your production client, and your reactors and reducers run in each rehearsal as they run in production:
+
+```elixir
+chronicle = [connection_string: "chronicle://localhost:35000", event_store: "library"]
+
+children =
+  [{Cratis.Chronicle.Client, chronicle}] ++
+    Cratis.Arc.Chronicle.Rehearsals.clients(MyApp.Arc, chronicle) ++
+    [MyApp.Arc, MyAppWeb.Endpoint]
+```
+
+The clients are named after the production client, such as `Cratis.Chronicle.Client.Rehearsals.Staging`. A reactor reads the rehearsal of an event from its event context. Build the Arc context from it to run commands in the event's tenant and rehearsal, and read the rehearsal's configuration with it:
+
+```elixir
+def handle(%OrderPlaced{} = event, event_context) do
+  partner = Cratis.Arc.Rehearsals.Configuration.get_env(:my_app, MyApp.PartnerApi, event_context)
+  :ok = MyApp.PartnerApi.notify(partner, event)
+
+  Cratis.Arc.execute(MyApp.Arc, %MarkNotified{order_id: event.order_id}, event_context: event_context)
+  :ok
+end
+```
+
+A rehearsal the application no longer declares still runs as that rehearsal, with production's configuration. An event of production, or of a branch of production, runs in production.
+
 ## Auditing switching
 
 Switching what a request runs in is audited through the application's `Cratis.Arc.Audit` module:
@@ -243,6 +294,12 @@ Switching what a request runs in is audited through the application's `Cratis.Ar
 A refused selection or revalidation carries why in `refusal`, with the values of a refused request. Revalidations that still hold are not audited, so only real changes appear. Refused requests of anonymous callers, and headers that name no possible rehearsal, are not audited. Only a valid rehearsal name is recorded, so a caller cannot write arbitrary text into the audit trail. A failure to record is logged and never fails the request.
 
 The default, `Cratis.Arc.Audit.Logging`, writes each action as an information log entry with the metadata `category: :audit`, `event_id` and `event_name`, emits the telemetry event `[:cratis, :arc, :audit]`, and adds a `cratis.audit` event (with `cratis.audit.refusal` for a refusal) to the current OpenTelemetry span when the application has `opentelemetry_api`. Every admitted request also tags its span with `cratis.tenant`, `cratis.rehearsal` and `cratis.selection.elevated`, and emits `[:cratis, :arc, :request, :admitted]`.
+
+To keep the audit trail in Chronicle, configure `Cratis.Arc.Audit.Chronicle`. It records each action with the default and appends it to the event log of the tenant's production namespace, whatever rehearsal the request runs in, as the events of Arc for .NET: `RehearsalSelectionConfirmed`, `RehearsalSelectionRefused` and `RehearsalRevalidationRefused` (with the refusal), `TenantSelectionConfirmed`, `TenantSelectionRefused`, `TenantRevalidationRefused`, `NonDefaultContextAccepted` and `AvailabilityOverridesUsed`. Each has `tenant`, `rehearsal` and `detail`, and the event source is the caller's id or `anonymous`. With `discover: false` or `otp_app:` on the Chronicle client, add `Cratis.Arc.Audit.Chronicle.event_types()` to its `event_types:`.
+
+```elixir
+config :my_app, MyApp.Arc, audit: Cratis.Arc.Audit.Chronicle
+```
 
 To send the records somewhere else, implement the behaviour and configure it; call `Cratis.Arc.Audit.Logging.record/1` from yours to keep the default as well:
 
