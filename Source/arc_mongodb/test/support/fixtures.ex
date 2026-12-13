@@ -47,3 +47,57 @@ defmodule MongoFixtures.App do
     artifacts: [MongoFixtures.Books.Listing.Books],
     rehearsals: [[name: "Staging"]]
 end
+
+# -- Against a real Chronicle kernel (the :chronicle_kernel specs) --------------------------------
+
+defmodule MongoFixtures.Kernel.BookAdded do
+  use Cratis.Chronicle.Events.EventType, id: "arc-kernel-book-added"
+
+  schema do
+    field :title, :string
+  end
+end
+
+defmodule MongoFixtures.Kernel.BookRetitled do
+  use Cratis.Chronicle.Events.EventType, id: "arc-kernel-book-retitled"
+
+  schema do
+    field :title, :string
+  end
+end
+
+defmodule MongoFixtures.Kernel.BookRemoved do
+  use Cratis.Chronicle.Events.EventType, id: "arc-kernel-book-removed"
+
+  schema do
+    field :reason, :string
+  end
+end
+
+defmodule MongoFixtures.Kernel.BookModel do
+  # What the kernel projects into the collection "books".
+  use Cratis.Chronicle.ReadModels.ReadModel, id: "books"
+
+  from_event(MongoFixtures.Kernel.BookAdded)
+  from_event(MongoFixtures.Kernel.BookRetitled)
+  removed_with_event(MongoFixtures.Kernel.BookRemoved)
+
+  schema do
+    field :title, :string
+  end
+end
+
+defmodule MongoFixtures.Kernel.Book do
+  # The same collection, read through Arc.
+  use Cratis.Arc.MongoDB.Document, collection: "books"
+
+  defstruct id: "", title: ""
+end
+
+defmodule MongoFixtures.KernelApp do
+  use Cratis.Arc.Application,
+    otp_app: :cratis_arc_mongodb,
+    artifacts: [],
+    chronicle: [client: MongoFixtures.Kernel.Chronicle],
+    rehearsals: [[name: "Staging", chronicle: [allow_merge: true]]]
+end

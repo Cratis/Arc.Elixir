@@ -130,6 +130,38 @@ defmodule Cratis.Arc.Chronicle.Rehearsals do
   def ensure_registered(%Cratis.Arc.Context{}), do: :ok
 
   @doc """
+  Makes sure `rehearsal` is registered with Chronicle, with its merge setting, in the production namespace of the
+  tenant a context works in, as `ensure_registered/1` does for the context's own rehearsal.
+  """
+  @spec ensure_registered(Cratis.Arc.Context.t(), Rehearsal.t()) :: :ok
+  def ensure_registered(%Cratis.Arc.Context{} = ctx, %Rehearsal{} = rehearsal) do
+    chronicle = ctx.chronicle
+    register(ctx.application, client(chronicle), production_namespace(chronicle), rehearsal)
+  end
+
+  @doc """
+  Forgets that a rehearsal was registered in the production namespace of a context, after Chronicle deleted it
+  by merging it: its next use registers it again, with its merge setting.
+  """
+  @spec forget(Cratis.Arc.Context.t(), String.t()) :: :ok
+  def forget(%Cratis.Arc.Context{} = ctx, rehearsal) when is_binary(rehearsal) do
+    chronicle = ctx.chronicle
+
+    case table(ctx.application) do
+      nil ->
+        :ok
+
+      table ->
+        :ets.delete(
+          table,
+          {client(chronicle), production_namespace(chronicle), String.downcase(rehearsal)}
+        )
+
+        :ok
+    end
+  end
+
+  @doc """
   Registers every rehearsal `app` declares in the namespace of its Chronicle client. Does nothing while that
   client has not started: each rehearsal is then registered before its first append.
   """

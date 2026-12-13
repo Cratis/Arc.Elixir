@@ -15,6 +15,8 @@ defmodule Cratis.Arc.Context do
     * `:tenant` - the resolved tenant, or `nil`
     * `:rehearsal` - what the request runs in: a `Cratis.Arc.Rehearsals.Context`, production by default. Read the
       name with `Cratis.Arc.Rehearsals.name/1`
+    * `:branch` - the `Cratis.Chronicle.Branches.Branch` the work runs in, or `nil`. Only code enters a branch,
+      with `Cratis.Arc.Branches.enter/2`; a caller never selects one
     * `:correlation_id` / `:causation_id` - tracing identifiers (correlation is echoed on the response)
     * `:metadata` - free-form map; copied to the Chronicle append as causation properties
     * `:deadline` - monotonic millisecond deadline, or `nil`
@@ -33,6 +35,7 @@ defmodule Cratis.Arc.Context do
             principal: %Principal{},
             tenant: nil,
             rehearsal: %Cratis.Arc.Rehearsals.Context{},
+            branch: nil,
             ui_language: nil,
             correlation_id: nil,
             causation_id: nil,
@@ -48,6 +51,7 @@ defmodule Cratis.Arc.Context do
           principal: Principal.t(),
           tenant: String.t() | nil,
           rehearsal: Cratis.Arc.Rehearsals.Context.t(),
+          branch: Cratis.Chronicle.Branches.Branch.t() | nil,
           ui_language: String.t() | nil,
           correlation_id: String.t() | nil,
           causation_id: String.t() | nil,

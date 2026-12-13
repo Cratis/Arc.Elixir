@@ -19,9 +19,10 @@ defmodule Cratis.Arc.MongoDB.Watch do
   by `Cratis.Arc.Subscription`. Observation is not an event log: it says *that* the collection changed, and
   the query decides what to send. It needs a replica set or a sharded cluster.
 
-  In a rehearsal a subscription also follows the rehearsal's collection and the tombstones the rehearsal keeps
-  in its event store database, so a change to what the rehearsal sees re-runs the query, see
-  `Cratis.Arc.MongoDB.Overlay`.
+  In a rehearsal or a branch a subscription also follows each layer's collection and the tombstones it keeps with
+  its event store data, so a change to what the rehearsal or branch sees re-runs the query, see
+  `Cratis.Arc.MongoDB.Overlay`. A subscription runs in a branch when its context does: requests never select one,
+  so that is a subscription your code starts with a context from `Cratis.Arc.Branches.enter/2`.
   """
 
   @behaviour Cratis.Arc.Watch
@@ -62,7 +63,7 @@ defmodule Cratis.Arc.MongoDB.Watch do
     :ok
   end
 
-  # Production's collection and, in a rehearsal, the rehearsal's collection and the tombstones of each layer.
+  # Production's collection and, in a rehearsal or branch, each layer's collection and tombstones.
   defp watched(%Cratis.Arc.MongoDB.Collection{overlay: []} = collection), do: [collection]
 
   defp watched(collection) do

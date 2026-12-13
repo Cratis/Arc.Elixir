@@ -31,7 +31,7 @@ defmodule Cratis.Arc.MongoDB.Options do
       `Cratis.Arc.MongoDB.ConnectionResolver`: `connection: resolver`, `identity: resolver` and
       `cache_duration:` in seconds (default `300`)
     * `:pool_size` - connections per server and identity; default `5`
-    * `:tombstones` - where the read models a rehearsal removed are recorded, a module implementing
+    * `:tombstones` - where the read models a rehearsal or branch removed are recorded, a module implementing
       `Cratis.Arc.MongoDB.Tombstones`; default `Cratis.Arc.MongoDB.Tombstones.Chronicle`
   """
 

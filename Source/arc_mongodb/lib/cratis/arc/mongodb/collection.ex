@@ -10,8 +10,8 @@ defmodule Cratis.Arc.MongoDB.Collection do
   document module and the naming policy). Resolve it where the tenant is known, for example at
   the start of a command or query, and do not keep it beyond the request.
 
-  `overlay` is the `Cratis.Arc.MongoDB.Overlay` its reads see: the rehearsal of the context it was resolved
-  for, or none for production.
+  `overlay` is the `Cratis.Arc.MongoDB.Overlay` its reads see: the branch or rehearsal of the context it was
+  resolved for, or none for production.
   """
 
   defstruct app: nil,

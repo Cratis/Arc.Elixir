@@ -56,11 +56,13 @@ defmodule Cratis.Arc.MongoDB do
   Wherever a function takes a `collection`, it accepts a `Cratis.Arc.MongoDB.Collection` or the pair
   `{context, document_module}`, which is resolved for you.
 
-  ## Rehearsals
+  ## Rehearsals and branches
 
   In a [rehearsal](`Cratis.Arc.Rehearsals`), the reads (`all/2`, `find/3`, `find_one/3`, `find_by_id/2`,
   `count/2` and `page/3`) see the rehearsal's documents over production's, the way Chronicle projects the read
-  models of a rehearsal, see `Cratis.Arc.MongoDB.Overlay`. Writes go to production's collection.
+  models of a rehearsal, see `Cratis.Arc.MongoDB.Overlay`. In a [branch](`Cratis.Arc.Branches`) they see the
+  branch's documents over production as it was at the branch's fork point, or over its rehearsal as it is now.
+  Writes go to production's collection.
 
   ## Tenancy
 

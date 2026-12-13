@@ -3,7 +3,7 @@
 
 defmodule Cratis.Arc.MongoDB.Tombstones do
   @moduledoc """
-  Where the read models a rehearsal removed from production's are recorded, and which they are.
+  Where the read models a rehearsal or a branch removed from what it sees are recorded, and which they are.
 
   The default, `Cratis.Arc.MongoDB.Tombstones.Chronicle`, reads them where Chronicle keeps them. Configure
   another with `mongodb: [tombstones: MyApp.Tombstones]` when Chronicle's event store databases are named
@@ -24,11 +24,19 @@ end
 
 defmodule Cratis.Arc.MongoDB.Tombstones.Chronicle do
   @moduledoc """
-  The tombstones of a rehearsal where Chronicle keeps them: the collection `branch-tombstones` of the
-  rehearsal's own event store database, `{database}+es+{namespace}~{rehearsal}`, where `database` is the
-  configured database (the event store), and `namespace` the tenant (`Default` for the default tenant). A
-  tombstone holds the `suffix` (the rehearsal), the `container` (production's collection) and the canonical
-  `key`. This is the location of Arc for .NET (`ChronicleMongoDBReadModelTombstones`).
+  The tombstones of a rehearsal or a branch where Chronicle keeps them, with the event store data of the layer:
+
+  | Layer | Database | Collection |
+  | --- | --- | --- |
+  | Rehearsal | `{database}+es+{namespace}~{rehearsal}` | `branch-tombstones` |
+  | Branch of production | `{database}+es+{namespace}` | `branch-tombstones~{branch}` |
+  | Branch of a rehearsal | `{database}+es+{namespace}~{rehearsal}` | `branch-tombstones~{branch}` |
+
+  `database` is the configured database (the event store), `namespace` the tenant (`Default` for the default
+  tenant), `rehearsal` the rehearsal's lowercased name and `branch` the branch's suffix. A tombstone holds the
+  `suffix` of the layer (`{rehearsal}~{branch}` for a branch of a rehearsal), the `container` (production's
+  collection) and the canonical `key`. This is the location of Arc for .NET
+  (`ChronicleMongoDBReadModelTombstones`).
   """
 
   @behaviour Cratis.Arc.MongoDB.Tombstones
@@ -37,13 +45,14 @@ defmodule Cratis.Arc.MongoDB.Tombstones.Chronicle do
 
   @collection "branch-tombstones"
   @default_namespace "Default"
+  @separator "~"
 
   @doc "The collection Chronicle keeps tombstones in."
   @spec collection_name() :: String.t()
   def collection_name, do: @collection
 
   @impl true
-  def location(%Collection{} = collection, %{rehearsal: rehearsal}) do
+  def location(%Collection{} = collection, layer) do
     options = Cratis.Arc.MongoDB.Options.fetch!(collection.app)
 
     namespace =
@@ -51,7 +60,19 @@ defmodule Cratis.Arc.MongoDB.Tombstones.Chronicle do
         do: @default_namespace,
         else: collection.tenant
 
-    {"#{options.database}+es+#{namespace}~#{rehearsal}", @collection}
+    namespace =
+      case Map.get(layer, :rehearsal) do
+        nil -> namespace
+        rehearsal -> namespace <> @separator <> rehearsal
+      end
+
+    name =
+      case Map.get(layer, :branch) do
+        nil -> @collection
+        branch -> @collection <> @separator <> branch
+      end
+
+    {"#{options.database}+es+#{namespace}", name}
   end
 
   @impl true

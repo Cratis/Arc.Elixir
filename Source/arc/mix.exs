@@ -135,7 +135,9 @@ defmodule Cratis.Arc.MixProject do
           Cratis.Arc.Audit.Logging,
           Cratis.Arc.Audit.Telemetry,
           Cratis.Arc.Audit.Chronicle,
-          Cratis.Arc.Chronicle.Rehearsals
+          Cratis.Arc.Chronicle.Rehearsals,
+          Cratis.Arc.Branches,
+          Cratis.Arc.Branches.BranchCannotStartInABranch
         ],
         "Audit events": [~r/^Cratis\.Arc\.Audit\.Events\./],
         Phoenix: [Cratis.Arc.LiveView, Cratis.Arc.LiveView.Form],
