@@ -25,13 +25,13 @@ docker run -d --name chronicle \
 
 ## Install
 
-Add Arc and the Chronicle client to `deps` in `mix.exs`. Arc 2.0 builds on Chronicle for Elixir 5.0.
+Add Arc and the Chronicle client to `deps` in `mix.exs`. Arc builds on Chronicle for Elixir 5.3.
 
 ```elixir
 defp deps do
   [
     {:cratis_arc, "~> 2.0"},
-    {:cratis_chronicle, "~> 5.0"}
+    {:cratis_chronicle, "~> 5.3"}
   ]
 end
 ```

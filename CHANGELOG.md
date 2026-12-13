@@ -30,6 +30,7 @@
 
 ### Changed
 
+- **Arc requires Chronicle for Elixir 5.3** (`{:cratis_chronicle, "~> 5.3"}`), the first release with rehearsals and branches.
 - **Breaking: availability overrides are per request.** `POST /.cratis/availability/overrides`, `Cratis.Arc.Availability.Development` and the `development_tools` option are removed: send the overrides with each request in `x-cratis-availability-overrides`. `GET /.cratis/availability/model` is served whenever availability is configured, under the `:introspection` setting.
 - **Breaking: queries are blocks.** `query :name, opts do ... end` and `observe :name, opts do ... end` replace the `@query` and `@observe` attributes on a `def name(args, ctx)`. The options are unchanged; the block binds `ctx`, `args` and each declared parameter by its name. `@query` and `@observe` now fail compilation. See [Queries and read models](Documentation/queries.md).
 - **Breaking: the proxy reads field types from the model's Chronicle schema.** The `types:` option of `use Cratis.Arc.ReadModel` is removed and fails compilation. Field types come from the model's `schema`, from a MongoDB document's own `types:`, or from the defaults of a plain struct.

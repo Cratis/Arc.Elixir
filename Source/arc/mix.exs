@@ -66,7 +66,7 @@ defmodule Cratis.Arc.MixProject do
   # unreleased client before it is on Hex.
   defp chronicle_dependency do
     case System.get_env("CRATIS_CHRONICLE_PATH") do
-      nil -> {:cratis_chronicle, "~> 5.0"}
+      nil -> {:cratis_chronicle, "~> 5.3"}
       path -> {:cratis_chronicle, path: path, override: true}
     end
   end
