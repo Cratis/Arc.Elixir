@@ -30,6 +30,7 @@ defmodule Cratis.Arc do
   ## Options
 
     * `:principal`, `:tenant`, `:correlation_id`, `:causation_id`, `:metadata` - context values
+    * `:rehearsal` - the name of a declared rehearsal to run in, see `Cratis.Arc.Rehearsals`
     * `:validate_only` - authorize and validate without handling
   """
   @spec execute(module(), struct() | {module(), map()}, keyword()) :: CommandResult.t()
@@ -79,10 +80,21 @@ defmodule Cratis.Arc do
   @spec new_id() :: String.t()
   defdelegate new_id(), to: Context, as: :new_correlation_id
 
-  @doc "Builds a context for `application` from the given options."
+  @doc """
+  Builds a context for `application` from the given options. `:rehearsal` enters a declared rehearsal by name
+  (or takes a `Cratis.Arc.Rehearsals.Context`); without it the context is production.
+  """
   @spec context(module(), keyword()) :: Context.t()
   def context(application, opts \\ []) do
     chronicle = Cratis.Arc.Application.state(application).config[:chronicle]
+
+    opts =
+      case Keyword.get(opts, :rehearsal) do
+        %Cratis.Arc.Rehearsals.Context{} -> opts
+        nil -> Keyword.delete(opts, :rehearsal)
+        name -> Keyword.put(opts, :rehearsal, Cratis.Arc.Rehearsals.enter(application, name))
+      end
+
     base = Context.new(Keyword.merge([application: application, chronicle: chronicle], opts))
     %{base | chronicle: Cratis.Arc.Tenancy.chronicle_options(base.chronicle, base.tenant)}
   end

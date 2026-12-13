@@ -35,6 +35,15 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
   and the configured tenant header. Every covered header must have exactly one value. The method and
   the path (with percent-escape hex digits uppercased) are bound; the query and body are not.
 
+  ## Version 3: rehearsals
+
+  An envelope starting with `v3` (`v3.<kid>.<ts>.<nonce>.<mac>`, canonical bytes prefixed
+  `Cratis.AuthProxy.ForwardedIdentity.v3\\n`) also covers `x-cratis-rehearsal`, `x-cratis-availability-overrides`
+  and `x-cratis-availability-override-permission`, each with exactly one value, framed in the same ordinal order
+  as the other covered headers. AuthProxy writes these after confirming a rehearsal selection with the
+  application. Behind AuthProxy, Arc trusts a rehearsal and availability overrides only under a verified v3
+  proof (see `Cratis.Arc.Rehearsals`); a v1 proof still authenticates the caller and proves nothing about them.
+
   A timestamp is accepted from 60 seconds in the past to 30 seconds in the future. The nonce is
   reserved only after the MAC and the identity bindings succeed, so an invalid attempt cannot poison it.
   Replay memory is per application process, like Arc on .NET: it is not shared across nodes or restarts.
@@ -47,13 +56,18 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
   """
 
   alias Cratis.Arc.Identity.{Forwarded, OnBehalfOf, ReplayCache}
+  alias Cratis.Arc.Rehearsals.Proof
 
   @header "x-cratis-forwarded-identity-signature"
   @principal_header "x-ms-client-principal"
   @id_header "x-ms-client-principal-id"
   @name_header "x-ms-client-principal-name"
-  @canonical_prefix "Cratis.AuthProxy.ForwardedIdentity.v1\n"
+  @canonical_prefix "Cratis.AuthProxy.ForwardedIdentity."
   @max_canonical 32_768
+  @rehearsal_header "x-cratis-rehearsal"
+  @overrides_header "x-cratis-availability-overrides"
+  @permission_header "x-cratis-availability-override-permission"
+  @rehearsal_headers [@permission_header, @overrides_header, @rehearsal_header]
 
   def header, do: @header
 
@@ -95,11 +109,30 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
          signature when is_binary(signature) <- observed.headers[@header],
          %{} = envelope <- parse_envelope(signature),
          %{} = request <- canonicalize(observed, configuration, envelope) do
-      verify_and_build(request, envelope, configuration, context)
+      request
+      |> verify_and_build(envelope, configuration, context)
+      |> prove(envelope, request)
     else
       _ -> {:failed, "forwarded-identity-invalid-input"}
     end
   end
+
+  # A verified v3 proof records what it covers for the rehearsal resolution of the request.
+  defp prove({:authenticated, _principal} = result, %{version: "v3"}, request) do
+    value = fn name ->
+      if request.headers[name] in [nil, ""], do: nil, else: request.headers[name]
+    end
+
+    Proof.record(%Proof{
+      rehearsal: value.(@rehearsal_header),
+      overrides: value.(@overrides_header),
+      permission: value.(@permission_header)
+    })
+
+    result
+  end
+
+  defp prove(result, _envelope, _request), do: result
 
   # Configuration
 
@@ -146,14 +179,21 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
 
   # Observing the request
 
-  # Only the covered headers (and the signature) are captured, each with exactly one observed value.
+  # Only the covered headers (and the signature) are captured, each with exactly one observed value. The
+  # rehearsal headers are kept apart: only a v3 envelope covers them, and only then must each be single.
   defp capture(conn, config) do
     tenant_header = config[:tenant_header]
 
+    lowered = Enum.map(conn.req_headers, fn {name, value} -> {String.downcase(name), value} end)
+
     grouped =
-      conn.req_headers
-      |> Enum.map(fn {name, value} -> {String.downcase(name), value} end)
+      lowered
       |> Enum.filter(fn {name, _} -> name == @header or covered?(name, tenant_header) end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    rehearsal =
+      lowered
+      |> Enum.filter(fn {name, _} -> name in @rehearsal_headers end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     with true <- map_size(grouped) <= 65,
@@ -163,6 +203,7 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
            end) do
       %{
         headers: Map.new(grouped, fn {name, [value]} -> {name, value} end),
+        rehearsal_headers: rehearsal,
         method: conn.method,
         raw_target: raw_target(conn)
       }
@@ -188,12 +229,19 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
   def parse_envelope(value) do
     with true <- byte_size(value) in 1..256 and ascii?(value),
          [version, kid, ts_text, nonce_text, mac_text] <- String.split(value, "."),
-         true <- version == "v1" and key_id?(kid) and valid_timestamp_text?(ts_text),
+         true <- version in ["v1", "v3"] and key_id?(kid) and valid_timestamp_text?(ts_text),
          {timestamp, ""} <- Integer.parse(ts_text),
          true <- timestamp <= 9_223_372_036_854_775_807,
          {:ok, _nonce} <- decode32(nonce_text),
          {:ok, mac} <- decode32(mac_text) do
-      %{key_id: kid, timestamp_text: ts_text, timestamp: timestamp, nonce: nonce_text, mac: mac}
+      %{
+        version: version,
+        key_id: kid,
+        timestamp_text: ts_text,
+        timestamp: timestamp,
+        nonce: nonce_text,
+        mac: mac
+      }
     else
       _ -> nil
     end
@@ -255,7 +303,8 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
 
   defp canonicalize(observed, configuration, envelope) do
     with true <- token?(observed.method) and observed.method == String.upcase(observed.method),
-         path when is_binary(path) <- canonical_path(observed.raw_target) do
+         path when is_binary(path) <- canonical_path(observed.raw_target),
+         %{} = observed <- covering(observed, envelope.version) do
       names =
         observed.headers
         |> Map.delete(@header)
@@ -269,6 +318,25 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
       _ -> nil
     end
   end
+
+  # The headers a version covers: v3 adds the rehearsal headers, each with exactly one value.
+  defp covering(observed, "v3") do
+    if Enum.all?(
+         observed.rehearsal_headers,
+         &match?({_, [value]} when byte_size(value) <= 32_768, &1)
+       ),
+       do: %{
+         observed
+         | headers:
+             Map.merge(
+               observed.headers,
+               Map.new(observed.rehearsal_headers, fn {name, [value]} -> {name, value} end)
+             )
+       },
+       else: nil
+  end
+
+  defp covering(observed, _v1), do: observed
 
   defp build(observed, configuration, envelope, {path, names}) do
     prefix =
@@ -300,7 +368,14 @@ defmodule Cratis.Arc.Identity.SignedForwarding do
              [@principal_header, @id_header, @name_header],
              &(Map.get(headers, &1, "") != "")
            ) do
-      canonical = IO.iodata_to_binary([@canonical_prefix, prefix, Enum.reverse(frames)])
+      canonical =
+        IO.iodata_to_binary([
+          @canonical_prefix,
+          envelope.version,
+          "\n",
+          prefix,
+          Enum.reverse(frames)
+        ])
 
       if byte_size(canonical) > @max_canonical,
         do: nil,

@@ -13,6 +13,8 @@ defmodule Cratis.Arc.Context do
     * `:principal` - the `Cratis.Arc.Principal` of the caller
     * `:ui_language` - the selected UI language, or `nil`
     * `:tenant` - the resolved tenant, or `nil`
+    * `:rehearsal` - what the request runs in: a `Cratis.Arc.Rehearsals.Context`, production by default. Read the
+      name with `Cratis.Arc.Rehearsals.name/1`
     * `:correlation_id` / `:causation_id` - tracing identifiers (correlation is echoed on the response)
     * `:metadata` - free-form map; copied to the Chronicle append as causation properties
     * `:deadline` - monotonic millisecond deadline, or `nil`
@@ -30,6 +32,7 @@ defmodule Cratis.Arc.Context do
   defstruct application: nil,
             principal: %Principal{},
             tenant: nil,
+            rehearsal: %Cratis.Arc.Rehearsals.Context{},
             ui_language: nil,
             correlation_id: nil,
             causation_id: nil,
@@ -44,6 +47,7 @@ defmodule Cratis.Arc.Context do
           application: module() | nil,
           principal: Principal.t(),
           tenant: String.t() | nil,
+          rehearsal: Cratis.Arc.Rehearsals.Context.t(),
           ui_language: String.t() | nil,
           correlation_id: String.t() | nil,
           causation_id: String.t() | nil,

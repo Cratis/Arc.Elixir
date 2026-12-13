@@ -37,7 +37,7 @@ defmodule Cratis.Arc.Availability.Engine do
   """
   @spec decide(map(), map()) :: {:ok, decision()} | {:error, term()}
   def decide(part, env) do
-    if Enum.any?(Map.get(env, :suspended, []), &suspended?(&1, part)) do
+    if suspended?(part, Map.get(env, :suspended, [])) do
       {:ok, :suspended}
     else
       state = %{cache: %{}, env: env}
@@ -56,8 +56,12 @@ defmodule Cratis.Arc.Availability.Engine do
     end
   end
 
+  @doc "Whether any of the suspended paths covers a part, or the container it belongs to."
+  @spec suspended?(map(), [String.t()]) :: boolean()
+  def suspended?(part, paths) when is_list(paths), do: Enum.any?(paths, &covers?(&1, part))
+
   # A part is also suspended with the container it belongs to (the module of a query).
-  defp suspended?(path, part) do
+  defp covers?(path, part) do
     Paths.covers?(path, part.path, part.name) or
       (Map.has_key?(part, :owner) and Paths.covers?(path, part.owner_path, part.owner))
   end

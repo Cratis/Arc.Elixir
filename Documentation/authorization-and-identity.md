@@ -178,7 +178,9 @@ It returns `{:ok, details}`, or `{:unauthorized, details}` when the user is sign
 | --- | --- | --- |
 | Not signed in | 401 | empty |
 | Signed in, provider says `:unauthorized` | 403 | empty |
-| Signed in and allowed | 200 | `{id, name, isAuthenticated, isAuthorized, roles, details}` |
+| Signed in and allowed | 200 | `{id, name, isAuthenticated, isAuthorized, roles, details, rehearsal, switching}` |
+
+`rehearsal` is the [rehearsal](rehearsals.md) the request runs in (`null` for production) and `switching` what the caller can switch, see [What `/.cratis/me` reports](rehearsals.md#what-cratisme-reports).
 
 Every response is private: `Cache-Control: no-store, private` and `Vary: Cookie`, because it holds per-user data. Do not let a shared cache override that. Arc does not read or write an identity cookie.
 
@@ -268,6 +270,10 @@ Each secret is exactly 32 random bytes, standard-base64 encoded. Configure one t
 
 The MAC covers the audience, key id, timestamp, nonce, method, canonical path and query, the tenant header, and the identity headers, so none can be changed in flight. A signature is accepted for 60 seconds in the past and 30 seconds ahead, and a nonce can be used once per audience and key.
 
+### Version 3: rehearsals
+
+An envelope starting with `v3` (`v3.<keyId>.<timestamp>.<nonce>.<mac>`, canonical input prefixed `Cratis.AuthProxy.ForwardedIdentity.v3`) also covers `x-cratis-rehearsal`, `x-cratis-availability-overrides` and `x-cratis-availability-override-permission`, each with exactly one value. AuthProxy writes them after confirming a [rehearsal](rehearsals.md) selection with the application. With signed forwarded identity enabled, Arc trusts a rehearsal and availability overrides only under a verified v3 proof: a rehearsal header without one is refused with 403, and overrides without one are dropped. A v1 envelope still authenticates the caller and proves nothing about them.
+
 :::note[Replay memory is per node]
 Seen nonces are kept in memory by a process that `Cratis.Arc.Application` starts, up to 100,000 entries. A replay is refused only on the node that saw the original, so give each node its own key or route a caller to one node if that matters. If the application is not started, verification fails closed.
 :::
@@ -295,7 +301,7 @@ On success `Cratis.Arc.Principal.actor/1` returns the acting principal and `Crat
 
 ## Discovery routes
 
-`/.cratis/commands`, `/.cratis/queries`, `/.cratis/identity-details/schema`, `/.cratis/users` and `/.cratis/tenants` list your operations, schemas and development fixtures to anyone who can reach them. By default they require an authenticated caller (401 otherwise). Set `introspection: :anonymous` for development, or `introspection: false` to remove all five. `/.cratis/me` is not affected. See [Configuration](configuration.md).
+`/.cratis/commands`, `/.cratis/queries`, `/.cratis/identity-details/schema`, `/.cratis/users` and `/.cratis/tenants` list your operations, schemas and development fixtures to anyone who can reach them. `/.cratis/structure`, `/.cratis/availability/model` and `/.cratis/rehearsals` describe the application to tooling the same way. By default they require an authenticated caller (401 otherwise). Set `introspection: :anonymous` for development, or `introspection: false` to remove them. `/.cratis/me` is not affected. See [Configuration](configuration.md).
 
 ## Next steps
 

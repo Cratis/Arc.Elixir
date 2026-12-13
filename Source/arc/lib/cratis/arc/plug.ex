@@ -232,6 +232,7 @@ defmodule Cratis.Arc.Plug do
     case Request.build(conn, app) do
       {:ok, conn, ctx} -> fun.(conn, ctx)
       {:unauthenticated, conn} -> respond(conn, 401, %{"message" => "Authentication failed."})
+      {:refused, conn} -> conn
     end
   end
 
