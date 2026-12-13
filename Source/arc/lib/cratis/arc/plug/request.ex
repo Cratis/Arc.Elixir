@@ -6,7 +6,8 @@ defmodule Cratis.Arc.Plug.Request do
 
   # Builds the Arc context for an HTTP request or a WebSocket handshake: correlation, tenant,
   # severity tolerance, the authenticated principal and the rehearsal it runs in. A request asking for a
-  # rehearsal it may not use is answered `403 Forbidden` here and comes back as `{:refused, conn}`, halted.
+  # rehearsal it may not use is answered `403` with `{"refusal": ...}` here and comes back as `{:refused, conn}`,
+  # halted.
 
   import Plug.Conn
 
@@ -60,16 +61,19 @@ defmodule Cratis.Arc.Plug.Request do
 
             {:ok, conn, ctx}
 
-          {:refused, _refusal} ->
-            {:refused, forbidden(conn)}
+          {:refused, refusal} ->
+            {:refused, forbidden(conn, refusal)}
         end
     end
   end
 
-  defp forbidden(conn) do
+  # The refusal tells the caller whom to ask: the operator (`not-available`) or the application owner (`forbidden`).
+  defp forbidden(conn, refusal) do
+    body = Jason.encode!(%{"refusal" => Cratis.Arc.Rehearsals.refusal_to_wire(refusal)})
+
     conn
-    |> put_resp_content_type("text/plain")
-    |> send_resp(403, "Forbidden")
+    |> put_resp_content_type("application/json")
+    |> send_resp(403, body)
     |> halt()
   end
 

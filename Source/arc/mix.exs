@@ -66,7 +66,7 @@ defmodule Cratis.Arc.MixProject do
   # unreleased client before it is on Hex.
   defp chronicle_dependency do
     case System.get_env("CRATIS_CHRONICLE_PATH") do
-      nil -> {:cratis_chronicle, "~> 5.0"}
+      nil -> {:cratis_chronicle, "~> 5.3"}
       path -> {:cratis_chronicle, path: path, override: true}
     end
   end
@@ -122,17 +122,22 @@ defmodule Cratis.Arc.MixProject do
         Rehearsals: [
           Cratis.Arc.Rehearsals,
           Cratis.Arc.Rehearsals.Rehearsal,
+          Cratis.Arc.Rehearsals.Gates,
+          Cratis.Arc.Rehearsals.Overrides,
           Cratis.Arc.Rehearsals.Context,
           Cratis.Arc.Rehearsals.Resolver,
           Cratis.Arc.Rehearsals.Configuration,
           Cratis.Arc.Switching,
           Cratis.Arc.Switching.Policy,
-          Cratis.Arc.Switching.RolesPolicy,
+          Cratis.Arc.Switching.GatesPolicy,
           Cratis.Arc.Audit,
           Cratis.Arc.Audit.Record,
           Cratis.Arc.Audit.Logging,
-          Cratis.Arc.Audit.Telemetry
+          Cratis.Arc.Audit.Telemetry,
+          Cratis.Arc.Audit.Chronicle,
+          Cratis.Arc.Chronicle.Rehearsals
         ],
+        "Audit events": [~r/^Cratis\.Arc\.Audit\.Events\./],
         Phoenix: [Cratis.Arc.LiveView, Cratis.Arc.LiveView.Form],
         "Proxy generation": [Cratis.Arc.ProxyGenerator],
         Testing: [Cratis.Arc.Test]

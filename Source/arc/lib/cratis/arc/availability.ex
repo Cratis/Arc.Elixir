@@ -301,9 +301,17 @@ defmodule Cratis.Arc.Availability do
 
   @doc false
   def environment(app, ctx, state, arguments) do
+    layers = layers(ctx)
+    config = state.config[:availability]
+
+    app
+    |> gates_environment(ctx, state, arguments, layers)
+    |> Map.put(:suspended, suspended(config[:suspension_source], layers.rehearsal))
+  end
+
+  defp gates_environment(app, ctx, state, arguments, layers) do
     config = state.config[:availability]
     availability = state.availability
-    layers = layers(ctx)
 
     values =
       Map.new(availability.definition.values, fn %{name: name, provider: provider} ->
@@ -316,9 +324,52 @@ defmodule Cratis.Arc.Availability do
       values: values,
       blocks: Map.new(availability.definition.blocks, &{&1["name"], &1["gate"]}),
       conditions: availability.conditions,
-      suspended: suspended(config[:suspension_source], layers.rehearsal),
+      suspended: [],
       layers: layers
     }
+  end
+
+  @doc """
+  Whether a gate expression (as `Cratis.Arc.Availability.Declaration.gate/1` builds it) holds for the caller of
+  `ctx` as in production: over its tenant, user and system grants only, without any rehearsal preset,
+  rehearsal-level grant or availability override. This is how the availability of a rehearsal is decided, so a
+  rehearsal never grants access to itself.
+
+  A gate that cannot be decided, or an application without availability, does not hold.
+  """
+  @spec available_to?(Context.t(), map()) :: boolean()
+  def available_to?(%Context{application: app} = ctx, gate) when is_map(gate) do
+    state = Cratis.Arc.Application.state(app)
+
+    case {state[:availability], state.config[:availability]} do
+      {%{definition: _}, config} when is_list(config) ->
+        production = %{rehearsal: nil, overrides: Overrides.none()}
+        conditions = gate |> named() |> Map.new(&{&1, Module.concat([&1])})
+
+        env =
+          app
+          |> gates_environment(ctx, state, %{}, production)
+          |> Map.update!(:conditions, &Map.merge(conditions, &1))
+
+        case Engine.decide(%{name: "rehearsal", path: "", gates: [gate]}, env) do
+          {:ok, decision} ->
+            Engine.available?(decision)
+
+          {:error, reason} ->
+            undecided(reason)
+        end
+
+      _no_availability ->
+        false
+    end
+  rescue
+    exception -> undecided(Exception.message(exception))
+  end
+
+  defp undecided(reason) do
+    require Logger
+    Logger.warning("The availability of a rehearsal could not be decided: #{inspect(reason)}")
+    false
   end
 
   defp suspended(source, rehearsal) do

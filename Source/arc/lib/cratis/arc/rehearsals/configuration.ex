@@ -20,10 +20,11 @@ defmodule Cratis.Arc.Rehearsals.Configuration do
   merged key by key, so `Staging` uses the sandbox URL and production's timeout, and a rehearsal that sets
   nothing behaves like production. Rehearsal names are matched without regard to case.
 
-  Read the value of the rehearsal a request runs in from its context, or of any rehearsal by name, for a
-  reactor handling an event of a rehearsal:
+  Read the value of the rehearsal a request runs in from its context, of the rehearsal an event was appended in
+  from its event context (in a reactor), or of any rehearsal by name:
 
       Cratis.Arc.Rehearsals.Configuration.get_env(:my_app, MyApp.PartnerApi, ctx)
+      Cratis.Arc.Rehearsals.Configuration.get_env(:my_app, MyApp.PartnerApi, event_context)
       Cratis.Arc.Rehearsals.Configuration.get_env(:my_app, MyApp.PartnerApi, "Staging")
 
   ## What is reported at startup
@@ -41,9 +42,17 @@ defmodule Cratis.Arc.Rehearsals.Configuration do
   alias Cratis.Arc.Rehearsals
   alias Cratis.Arc.Rehearsals.{Context, Rehearsal}
 
-  @typedoc "A rehearsal: its name, a rehearsal context or an Arc context, or `nil` for production."
+  @typedoc """
+  A rehearsal: its name, a rehearsal context, an Arc context or the `Cratis.Chronicle.Events.EventContext` of an
+  event, or `nil` for production.
+  """
   @type rehearsal ::
-          String.t() | Rehearsal.t() | Context.t() | Cratis.Arc.Context.t() | nil
+          String.t()
+          | Rehearsal.t()
+          | Context.t()
+          | Cratis.Arc.Context.t()
+          | Cratis.Chronicle.Events.EventContext.t()
+          | nil
 
   @doc """
   The value of `key` in the OTP application `otp_app` as `rehearsal` sees it: production's, with the
@@ -110,6 +119,9 @@ defmodule Cratis.Arc.Rehearsals.Configuration do
   defp name(%Rehearsal{name: name}), do: name
   defp name(%Context{} = context), do: Context.name(context)
   defp name(%Cratis.Arc.Context{} = ctx), do: Rehearsals.name(ctx)
+
+  defp name(%Cratis.Chronicle.Events.EventContext{} = event),
+    do: Rehearsals.event_rehearsal(event)
 
   defp own(_otp_app, _key, nil), do: :error
 

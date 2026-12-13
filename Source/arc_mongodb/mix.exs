@@ -91,6 +91,11 @@ defmodule Cratis.Arc.MongoDB.MixProject do
         ],
         Conventions: [Cratis.Arc.MongoDB.NamingPolicy, Cratis.Arc.MongoDB.Codec],
         Observation: [Cratis.Arc.MongoDB.Watch, Cratis.Arc.MongoDB.Watcher],
+        Rehearsals: [
+          Cratis.Arc.MongoDB.Overlay,
+          Cratis.Arc.MongoDB.Tombstones,
+          Cratis.Arc.MongoDB.Tombstones.Chronicle
+        ],
         Testing: [Cratis.Arc.MongoDB.Test]
       ]
     ]

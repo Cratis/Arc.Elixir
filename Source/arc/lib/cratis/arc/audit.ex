@@ -5,13 +5,17 @@ defmodule Cratis.Arc.Audit do
   @moduledoc """
   Switching what a request runs in is audited. Arc records each action through the audit module of the
   application, `audit: MyApp.Audit` (a module implementing this behaviour), by default
-  `Cratis.Arc.Audit.Logging`: a structured log entry and telemetry.
+  `Cratis.Arc.Audit.Logging`: a structured log entry and telemetry. `Cratis.Arc.Audit.Chronicle` also appends each
+  action to Chronicle.
 
   | Action | Event id | When |
   | --- | --- | --- |
   | `:rehearsal_selection_confirmed` | 9100 | AuthProxy confirms a selection with `purpose=select` and the caller may select the rehearsal |
-  | `:rehearsal_selection_refused` | 9101 | AuthProxy confirms a selection with `purpose=select` and the caller may not |
+  | `:rehearsal_selection_refused` | 9101 | AuthProxy confirms a selection with `purpose=select` and the caller may not, or a request of an authenticated caller asks for a rehearsal it may not use |
   | `:rehearsal_revalidation_refused` | 9102 | AuthProxy revalidates an earlier selection with `purpose=revalidate` and it no longer holds |
+
+  A refused selection or revalidation carries why in `refusal`: `not-available`, `forbidden`,
+  `switching-not-allowed`, `undeclared` or `not-proven`.
   | `:tenant_selection_confirmed`, `:tenant_selection_refused`, `:tenant_revalidation_refused` | 9103–9105 | Recorded by a host that confirms tenant selections |
   | `:non_default_context_accepted` | 9106 | A host reached directly, in development or through the switching policy, runs a request in a rehearsal |
   | `:availability_overrides_used` | 9107 | A request carries availability overrides the caller may apply |
@@ -68,15 +72,20 @@ defmodule Cratis.Arc.Audit do
   @doc "Records an action through the application's audit module. A failure is logged, never raised."
   @spec record(module(), Record.t()) :: :ok
   def record(app, %Record{} = record) do
-    module(app).record(record)
+    module(app).record(%{record | application: app})
     :ok
   rescue
-    exception ->
-      Logger.error(
-        "The audited action #{event_name(record.action)} could not be recorded: #{Exception.message(exception)}",
-        category: :audit
-      )
+    exception -> not_recorded(record, Exception.message(exception))
+  catch
+    :exit, reason -> not_recorded(record, inspect(reason))
+  end
 
-      :ok
+  defp not_recorded(record, reason) do
+    Logger.error(
+      "The audited action #{event_name(record.action)} could not be recorded: #{reason}",
+      category: :audit
+    )
+
+    :ok
   end
 end

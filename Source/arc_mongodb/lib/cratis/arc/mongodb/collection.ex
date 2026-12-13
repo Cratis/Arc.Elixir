@@ -9,6 +9,9 @@ defmodule Cratis.Arc.MongoDB.Collection do
   driver topology and the database the tenant resolves to) and how documents are stored (the
   document module and the naming policy). Resolve it where the tenant is known, for example at
   the start of a command or query, and do not keep it beyond the request.
+
+  `overlay` is the `Cratis.Arc.MongoDB.Overlay` its reads see: the rehearsal of the context it was resolved
+  for, or none for production.
   """
 
   defstruct app: nil,
@@ -19,7 +22,8 @@ defmodule Cratis.Arc.MongoDB.Collection do
             database: nil,
             name: nil,
             document: nil,
-            policy: nil
+            policy: nil,
+            overlay: []
 
   @type t :: %__MODULE__{
           app: module(),
@@ -30,6 +34,7 @@ defmodule Cratis.Arc.MongoDB.Collection do
           database: String.t(),
           name: String.t(),
           document: module(),
-          policy: module()
+          policy: module(),
+          overlay: Cratis.Arc.MongoDB.Overlay.t()
         }
 end

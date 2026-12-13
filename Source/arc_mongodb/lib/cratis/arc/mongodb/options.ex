@@ -31,6 +31,8 @@ defmodule Cratis.Arc.MongoDB.Options do
       `Cratis.Arc.MongoDB.ConnectionResolver`: `connection: resolver`, `identity: resolver` and
       `cache_duration:` in seconds (default `300`)
     * `:pool_size` - connections per server and identity; default `5`
+    * `:tombstones` - where the read models a rehearsal removed are recorded, a module implementing
+      `Cratis.Arc.MongoDB.Tombstones`; default `Cratis.Arc.MongoDB.Tombstones.Chronicle`
   """
 
   alias Cratis.Arc.MongoDB.NamingPolicy
@@ -43,7 +45,8 @@ defmodule Cratis.Arc.MongoDB.Options do
             server_resolver: Cratis.Arc.MongoDB.ServerResolver.Default,
             connection_resolver: [connection: :default, identity: :default],
             cache_duration: 300,
-            pool_size: 5
+            pool_size: 5,
+            tombstones: Cratis.Arc.MongoDB.Tombstones.Chronicle
 
   @type t :: %__MODULE__{}
 
@@ -98,7 +101,8 @@ defmodule Cratis.Arc.MongoDB.Options do
         identity: Keyword.get(resolution, :identity, :default)
       ],
       cache_duration: Keyword.get(resolution, :cache_duration, 300),
-      pool_size: raw[:pool_size] || 5
+      pool_size: raw[:pool_size] || 5,
+      tombstones: raw[:tombstones] || Cratis.Arc.MongoDB.Tombstones.Chronicle
     }
   end
 end

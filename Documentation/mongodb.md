@@ -41,6 +41,7 @@ Change streams, which [observation](#observe-a-collection) needs, require a repl
 | `server_resolver` | the configured `server` | A module implementing `Cratis.Arc.MongoDB.ServerResolver` |
 | `connection_resolution` | none | Where to connect, and as whom, per tenant: [see below](#place-tenants-on-their-own-servers) |
 | `pool_size` | `5` | Connections per server and identity |
+| `tombstones` | `Cratis.Arc.MongoDB.Tombstones.Chronicle` | Where the read models a [rehearsal](#rehearsals) removed are recorded, a module implementing `Cratis.Arc.MongoDB.Tombstones` |
 
 ## Documents
 
@@ -142,6 +143,16 @@ This query watches both the notes and the items, so it re-runs when either chang
 The query re-runs when the collection changes, with the tenant of each subscription, and the result is pushed over either hub. One database-level change stream is shared by every observer of a database, however many queries watch it; it reopens from its resume token after a failure, tells the observers to run again, and closes when the last observer is gone. A query can watch several collections, and a watch on a collection another query writes to is what lets one change update several lists. Observation says that a collection changed; the query decides what to send.
 
 `Cratis.Arc.Watch` is the behaviour behind this: any module can be a source of changes for `watch:`.
+
+## Rehearsals
+
+In a [rehearsal](rehearsals.md), a read sees the rehearsal's documents over production's, the way Chronicle projects the read models of a rehearsal. `all`, `find`, `find_one`, `find_by_id`, `count` and `page` overlay the collection; nothing changes in your queries:
+
+- Chronicle keeps the rehearsal's documents in the tenant's database, in a collection named after production's with `~` and the rehearsal's name in lowercase: `books~staging` next to `books`.
+- What the rehearsal removed from production's documents it records as tombstones in its own event store database, `{database}+es+{namespace}~{rehearsal}` (the namespace is the tenant, `Default` for the default tenant), collection `branch-tombstones`.
+- A read runs as one aggregation: production's documents less the removed ones, the rehearsal's collection over them (`$unionWith`, one document per `_id`, the rehearsal's first), then the filter, sorting and paging of the read.
+
+An observable query in a rehearsal also follows the rehearsal's collection and its tombstones. Writes, indexes and change streams of your own work on production's collection. When Chronicle's event store databases are named differently, for example with a database prefix, configure `tombstones:` with a module implementing `Cratis.Arc.MongoDB.Tombstones`. Reads need MongoDB 4.4 or later (`$unionWith`).
 
 ## Test
 

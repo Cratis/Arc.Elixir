@@ -11,7 +11,7 @@ A rehearsal is that stage inside the production deployment. The application decl
 | --- | --- |
 | Configuration | Values set for the rehearsal; production values apply when none is set |
 | Availability | A preset of granted audiences and suspended parts, on top of production |
-| Data | An isolated event store, with read models overlaying production's. Not yet in Arc for Elixir, see [Limits and gaps](limits-and-gaps.md) |
+| Data | An isolated event store, with read models overlaying production's, see [Data](#data) |
 
 The word "environment" is deliberately not used. It names a deployment target, which is exactly what a rehearsal is not.
 
@@ -21,10 +21,14 @@ Declare each rehearsal in the configuration of the application:
 
 ```elixir
 config :my_app, MyApp.Arc,
+  policies: [rehearsal_users: MyApp.Policies.RehearsalUsers],
   rehearsals: [
     [
       name: "Staging",
       description: "Against partners' test systems",
+      available: [for: "Rehearsers"],
+      authorize: :rehearsal_users,
+      overrides: [permission: :narrow, available: [for: "Testers"], authorize: :rehearsal_users],
       grants: ["Preview"],
       suspends: ["Payments/Settlement"]
     ]
@@ -35,12 +39,16 @@ config :my_app, MyApp.Arc,
 | --- | --- |
 | `name` | Starts with a letter, followed by up to 31 letters, digits or dashes. Unique without regard to case. `Production` and `Main` are reserved |
 | `description` | What the rehearsal is for, shown by tooling |
+| `available` | Who the rehearsal is available to, with the words of [`available`](availability.md#declaring) on a command: `for:`, `not:`, `with:` and `when:`, one line or a list of lines that must all hold. See [Who may select a rehearsal](#who-may-select-a-rehearsal) |
+| `authorize` | The policy a caller must satisfy: the name of a policy in `policies:` (an atom or a string), `:authenticated`, or `roles:`/`policy:` as `authorize` takes them on a command |
+| `overrides` | Who may [override availability](availability.md#rehearsal-presets-and-availability-overrides) inside the rehearsal: `permission:` (`:narrow` switches off only, `:widen` on and off) with its own `available:` and `authorize:` |
 | `grants` | Audiences every caller holds while in the rehearsal, on top of their real grants |
 | `suspends` | Module, feature or slice paths that are suspended in the rehearsal. A suspension can never be overridden |
+| `chronicle` | `[allow_merge: true]` lets Chronicle merge the rehearsal into production. Off by default, see [Data](#data) |
 
-The application refuses to start with an invalid or reserved name (`Cratis.Arc.Rehearsals.InvalidName`) and with a second rehearsal of the same name (`Cratis.Arc.Rehearsals.Duplicate`).
+The application refuses to start with an invalid or reserved name (`Cratis.Arc.Rehearsals.InvalidName`), with a second rehearsal of the same name (`Cratis.Arc.Rehearsals.Duplicate`), and with a declaration naming a policy, an audience or a block it does not have, or an unknown key (`ArgumentError`).
 
-`GET /.cratis/rehearsals` lists the declared rehearsals for tooling. It follows the `:introspection` setting like the other discovery routes:
+`GET /.cratis/rehearsals` lists the declared rehearsals for tooling, with whether the caller may select each (`access`: `selectable`, `not-available` or `forbidden`, also `forbidden` while the application does not allow rehearsal switching). It follows the `:introspection` setting like the other discovery routes and answers privately:
 
 ```json
 [
@@ -48,7 +56,8 @@ The application refuses to start with an invalid or reserved name (`Cratis.Arc.R
     "name": "Staging",
     "description": "Against partners' test systems",
     "grants": ["Preview"],
-    "suspends": ["Payments/Settlement"]
+    "suspends": ["Payments/Settlement"],
+    "access": "not-available"
   }
 ]
 ```
@@ -61,9 +70,21 @@ A request asks for a rehearsal with the `x-cratis-rehearsal` header. Arc resolve
 | --- | --- |
 | Behind AuthProxy (signed forwarded identity enabled) | Only what a verified v3 [forwarded identity proof](authorization-and-identity.md#signed-forwarded-identity) covers. AuthProxy writes the header itself after confirming the selection with the application |
 | A development host | The header as sent, so tooling such as Lens can select a rehearsal |
-| Any other host | The header when the application allows rehearsal switching and its switching policy allows the caller |
+| Any other host | The header when the application allows rehearsal switching and the caller passes the rehearsal's gates, see [Who may select a rehearsal](#who-may-select-a-rehearsal) |
 
-A request that asks for a rehearsal it may not use is refused with `403 Forbidden` and the refusal is logged. It is never silently run in production instead. The `x-cratis-branch` header is never read.
+A request that asks for a rehearsal it may not use is refused with `403`, a JSON body naming the refusal, and a warning in the log. It is never silently run in production instead. The `x-cratis-branch` header is never read.
+
+```json
+{ "refusal": "not-available" }
+```
+
+| Refusal | Why | Who to ask |
+| --- | --- | --- |
+| `not-available` | The rehearsal is not available to the caller | The operator, who grants audiences |
+| `forbidden` | The caller does not satisfy the rehearsal's authorization, or the rehearsal declares no gate | The application owner |
+| `switching-not-allowed` | The application does not allow rehearsal switching | The application owner |
+| `undeclared` | The application declares no such rehearsal, or the header names no possible rehearsal | |
+| `not-proven` | Behind AuthProxy, no v3 forwarded identity proof covers the header | |
 
 A development host is decided by `development_host:`, `:auto` by default, which is a development host under Mix in `:dev` and never in a release. Set it to `true` or `false` to decide outright.
 
@@ -82,41 +103,56 @@ Work outside a request, such as a reactor handling an event of a rehearsal, ente
 
 Commands and queries carry the rehearsal in their telemetry metadata (`rehearsal`) and in the `:arc_rehearsal` `Logger` metadata, see [Observability](observability.md).
 
-## Switching settings
+## Who may select a rehearsal
 
-Switching is off by default, so production is safe until the application opens it. Behind AuthProxy two locks must both be open: the operator setting `Rehearsals:Selection:Enabled` in AuthProxy, and the application's own settings below.
+Selecting a rehearsal is gated the way commands and queries are: availability first ("is it there for you"), then authorization ("are you allowed"). A caller may select a rehearsal when all of these hold:
+
+1. The application allows rehearsal switching (`allow_rehearsal_switching`, below).
+2. Behind AuthProxy, its operator lock `Rehearsals:Selection:Enabled` is open as well.
+3. The rehearsal is available to the caller (`available`).
+4. The caller satisfies the rehearsal's authorization (`authorize`).
+
+The caller must be authenticated. Its audiences are evaluated as in production: its tenant, user and system grants only. Neither the rehearsal's own preset (`grants`) nor grants an operator gave at rehearsal level count, so a rehearsal never grants access to itself. A rehearsal that declares only one of `available` and `authorize` is decided by that one, and a rehearsal that declares neither cannot be selected outside a development host.
+
+### Availability overrides inside a rehearsal
+
+Outside a development host, [availability overrides](availability.md#rehearsal-presets-and-availability-overrides) apply only inside a rehearsal that declares `overrides`, for callers who pass its `available` and `authorize`. They are evaluated like the gates of the rehearsal itself. Production always runs as declared: overrides sent with a request in production are dropped. A development host lets every caller widen.
+
+### Switching settings
+
+Switching is off by default, so production is safe until the application opens it.
 
 ```elixir
 config :my_app, MyApp.Arc,
-  switching: [
-    allow_rehearsal_switching: true,
-    rehearsal_roles: ["Tester"],
-    override_permission: :narrow
-  ]
+  switching: [allow_rehearsal_switching: true]
 ```
 
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `allow_tenant_switching` | `false` | Callers may switch between the tenants they belong to |
-| `allow_rehearsal_switching` | `false` | Callers may select a declared rehearsal |
-| `rehearsal_roles` | `[]` | Roles a caller needs to select a rehearsal. Empty lets every authenticated caller select one |
-| `override_permission` | `:none` | How far callers may [override availability](availability.md#rehearsal-presets-and-availability-overrides): `:none`, `:narrow` (switch off only) or `:widen` (switch on and off) |
-| `override_roles` | `[]` | Roles a caller needs to get `override_permission`. Empty gives it to every authenticated caller |
-| `policy` | `Cratis.Arc.Switching.RolesPolicy` | The `Cratis.Arc.Switching.Policy` that decides per caller |
+| `allow_rehearsal_switching` | `false` | Callers may select a declared rehearsal, as far as its gates let them |
+| `policy` | `Cratis.Arc.Switching.GatesPolicy` | The `Cratis.Arc.Switching.Policy` that decides per caller and rehearsal |
 
-For a decision the settings cannot express, write your own policy. Arc asks it whether a caller may select a given rehearsal and how far the caller may override availability. The application lock, `allow_rehearsal_switching`, is checked before the policy is asked:
+The options `rehearsal_roles`, `override_roles` and `override_permission` are removed: who may select a rehearsal, and who may override availability inside it, is declared on the rehearsal. The application refuses to start with them.
+
+For a decision the gates cannot express, write your own policy. Arc asks it whether a caller may select a given rehearsal and how far the caller may override availability inside it. The caller is a production `Cratis.Arc.Context` with the application, principal and tenant. The application lock, `allow_rehearsal_switching`, is checked before the policy is asked, and a policy that raises refuses the caller:
 
 ```elixir
 defmodule MyApp.SwitchingPolicy do
   @behaviour Cratis.Arc.Switching.Policy
 
   @impl true
-  def can_select_rehearsal?(_app, principal, rehearsal),
-    do: rehearsal.name == "Staging" and "Tester" in principal.roles
+  def access_to(caller, rehearsal) do
+    cond do
+      "Tester" not in caller.principal.roles -> :forbidden
+      rehearsal.name == "Staging" -> :selectable
+      true -> :not_available
+    end
+  end
 
   @impl true
-  def override_permission(_app, principal),
-    do: if("Tester" in principal.roles, do: :narrow, else: :none)
+  def override_permission(caller, _rehearsal),
+    do: if("Tester" in caller.principal.roles, do: :narrow, else: :none)
 end
 ```
 
@@ -132,7 +168,13 @@ GET /.cratis/rehearsals/selectable?purpose=select&rehearsal=Staging
 { "rehearsals": ["Staging"], "overridePermission": "narrow" }
 ```
 
-`purpose` is `select` when the caller selects a rehearsal now and `revalidate` when AuthProxy checks that an earlier selection still holds, so only real changes are audited. The route needs an authenticated caller (401 otherwise), a `purpose` (400 otherwise), answers privately (`no-store, private`), and is served only when `allow_rehearsal_switching` is on or `override_permission` is not `:none`.
+`rehearsals` lists only the rehearsals the caller may select. `overridePermission` is the caller's permission inside the rehearsal asked about, and `none` without one. When the caller may not select the rehearsal asked about, `refusal` says why, with the values of a refused request:
+
+```json
+{ "rehearsals": [], "overridePermission": "none", "refusal": "not-available" }
+```
+
+`purpose` is `select` when the caller selects a rehearsal now and `revalidate` when AuthProxy checks that an earlier selection still holds, so only real changes are audited. The route needs an authenticated caller (401 otherwise), a `purpose` (400 otherwise), answers privately (`no-store, private`), and is served only when `allow_rehearsal_switching` is on.
 
 After a confirmed selection, AuthProxy writes `x-cratis-rehearsal`, `x-cratis-availability-overrides` and `x-cratis-availability-override-permission` itself and covers them with a v3 forwarded identity proof. Behind AuthProxy, Arc trusts these headers only under that proof: a rehearsal without one is refused, and overrides without one are dropped.
 
@@ -155,7 +197,7 @@ After a confirmed selection, AuthProxy writes `x-cratis-rehearsal`, `x-cratis-av
 | `switching.tenant` | `selectable` on a development host or with `allow_tenant_switching`, otherwise `fixed` |
 | `switching.rehearsal` | `fixed` when no rehearsal is declared, `selectable` when the caller may select one (always on a development host), otherwise `not-allowed` |
 | `switching.user` | `selectable` on a development host only. User switching is never possible elsewhere |
-| `switching.overrides` | The caller's override permission: `none`, `narrow` or `widen` (always `widen` on a development host) |
+| `switching.overrides` | The override permission the request runs with: `none`, `narrow` or `widen`. Always `none` in production outside a development host, and always `widen` on one |
 
 ## Configuration per rehearsal
 
@@ -185,6 +227,57 @@ List the keys your integrations read in `rehearsal_configuration:`. When the app
 config :my_app, MyApp.Arc, rehearsal_configuration: [MyApp.PartnerApi]
 ```
 
+## Data
+
+A rehearsal has its own event store in Chronicle. Its read models overlay production's: a read in the rehearsal sees the rehearsal's own documents over production's, and production never sees the rehearsal's.
+
+### Events
+
+In a rehearsal, `ctx.chronicle` addresses the namespace Chronicle keeps the rehearsal as: the tenant's namespace followed by `~` and the rehearsal's name in lowercase, such as `Default~staging` or `acme~staging`. So:
+
+- The events a command returns are appended to the rehearsal's event store, and Chronicle records the rehearsal in their `EventContext.rehearsal`.
+- Read models read through `ctx.chronicle` (`Cratis.Chronicle.read_model/3`, `Cratis.Chronicle.all/2`) read the rehearsal over production.
+- Production's event store is never touched.
+
+Before Arc appends in a rehearsal it registers the rehearsal in that namespace with Chronicle, once per client, namespace and rehearsal, with its merge setting. When the application starts it registers every declared rehearsal in the namespace of its Chronicle client, once that client has started; start the client before the Arc application. A failed registration is logged and tried again on the next append. Chronicle registers a rehearsal on its first append anyway, with merging off, so the work goes on.
+
+Merging is off unless the rehearsal allows it:
+
+```elixir
+rehearsals: [
+  [name: "Staging", chronicle: [allow_merge: true]]
+]
+```
+
+See `Cratis.Arc.Chronicle.Rehearsals`.
+
+### Reactors and reducers
+
+A Chronicle client observes the namespace it was started for. Start one client per declared rehearsal next to your production client, and your reactors and reducers run in each rehearsal as they run in production:
+
+```elixir
+chronicle = [connection_string: "chronicle://localhost:35000", event_store: "library"]
+
+children =
+  [{Cratis.Chronicle.Client, chronicle}] ++
+    Cratis.Arc.Chronicle.Rehearsals.clients(MyApp.Arc, chronicle) ++
+    [MyApp.Arc, MyAppWeb.Endpoint]
+```
+
+The clients are named after the production client, such as `Cratis.Chronicle.Client.Rehearsals.Staging`. A reactor reads the rehearsal of an event from its event context. Build the Arc context from it to run commands in the event's tenant and rehearsal, and read the rehearsal's configuration with it:
+
+```elixir
+def handle(%OrderPlaced{} = event, event_context) do
+  partner = Cratis.Arc.Rehearsals.Configuration.get_env(:my_app, MyApp.PartnerApi, event_context)
+  :ok = MyApp.PartnerApi.notify(partner, event)
+
+  Cratis.Arc.execute(MyApp.Arc, %MarkNotified{order_id: event.order_id}, event_context: event_context)
+  :ok
+end
+```
+
+A rehearsal the application no longer declares still runs as that rehearsal, with production's configuration. An event of production, or of a branch of production, runs in production.
+
 ## Auditing switching
 
 Switching what a request runs in is audited through the application's `Cratis.Arc.Audit` module:
@@ -192,15 +285,21 @@ Switching what a request runs in is audited through the application's `Cratis.Ar
 | Action | Event id | When |
 | --- | --- | --- |
 | `:rehearsal_selection_confirmed` | 9100 | AuthProxy confirms a selection with `purpose=select` and the caller may select the rehearsal |
-| `:rehearsal_selection_refused` | 9101 | AuthProxy confirms a selection with `purpose=select` and the caller may not |
+| `:rehearsal_selection_refused` | 9101 | AuthProxy confirms a selection with `purpose=select` and the caller may not, or a request of an authenticated caller asks for a rehearsal it may not use |
 | `:rehearsal_revalidation_refused` | 9102 | AuthProxy revalidates an earlier selection with `purpose=revalidate` and it no longer holds |
 | `:tenant_selection_confirmed`, `:tenant_selection_refused`, `:tenant_revalidation_refused` | 9103–9105 | Recorded by a host that confirms tenant selections |
 | `:non_default_context_accepted` | 9106 | A host reached directly, on a development host or through the switching policy, runs a request in a rehearsal |
 | `:availability_overrides_used` | 9107 | A request carries availability overrides the caller may apply |
 
-Revalidations that still hold are not audited, so only real changes appear. Only a valid rehearsal name is recorded, so a caller cannot write arbitrary text into the audit trail. A failure to record is logged and never fails the request.
+A refused selection or revalidation carries why in `refusal`, with the values of a refused request. Revalidations that still hold are not audited, so only real changes appear. Refused requests of anonymous callers, and headers that name no possible rehearsal, are not audited. Only a valid rehearsal name is recorded, so a caller cannot write arbitrary text into the audit trail. A failure to record is logged and never fails the request.
 
-The default, `Cratis.Arc.Audit.Logging`, writes each action as an information log entry with the metadata `category: :audit`, `event_id` and `event_name`, emits the telemetry event `[:cratis, :arc, :audit]`, and adds a `cratis.audit` event to the current OpenTelemetry span when the application has `opentelemetry_api`. Every admitted request also tags its span with `cratis.tenant`, `cratis.rehearsal` and `cratis.selection.elevated`, and emits `[:cratis, :arc, :request, :admitted]`.
+The default, `Cratis.Arc.Audit.Logging`, writes each action as an information log entry with the metadata `category: :audit`, `event_id` and `event_name`, emits the telemetry event `[:cratis, :arc, :audit]`, and adds a `cratis.audit` event (with `cratis.audit.refusal` for a refusal) to the current OpenTelemetry span when the application has `opentelemetry_api`. Every admitted request also tags its span with `cratis.tenant`, `cratis.rehearsal` and `cratis.selection.elevated`, and emits `[:cratis, :arc, :request, :admitted]`.
+
+To keep the audit trail in Chronicle, configure `Cratis.Arc.Audit.Chronicle`. It records each action with the default and appends it to the event log of the tenant's production namespace, whatever rehearsal the request runs in, as the events of Arc for .NET: `RehearsalSelectionConfirmed`, `RehearsalSelectionRefused` and `RehearsalRevalidationRefused` (with the refusal), `TenantSelectionConfirmed`, `TenantSelectionRefused`, `TenantRevalidationRefused`, `NonDefaultContextAccepted` and `AvailabilityOverridesUsed`. Each has `tenant`, `rehearsal` and `detail`, and the event source is the caller's id or `anonymous`. With `discover: false` or `otp_app:` on the Chronicle client, add `Cratis.Arc.Audit.Chronicle.event_types()` to its `event_types:`.
+
+```elixir
+config :my_app, MyApp.Arc, audit: Cratis.Arc.Audit.Chronicle
+```
 
 To send the records somewhere else, implement the behaviour and configure it; call `Cratis.Arc.Audit.Logging.record/1` from yours to keep the default as well:
 

@@ -11,6 +11,9 @@ defmodule Cratis.Arc.Audit.Telemetry do
   | `cratis.rehearsal` | The rehearsal of the request; absent for production |
   | `cratis.selection.elevated` | `true` when the request runs in a rehearsal or with availability overrides |
 
+  The `cratis.audit` span event of an audited action carries `cratis.audit.action`, `cratis.tenant`,
+  `cratis.rehearsal` and, for a refusal, `cratis.audit.refusal`.
+
   The attributes are set on the current OpenTelemetry span when the application has `opentelemetry_api`, and
   are also in the metadata of the telemetry event `[:cratis, :arc, :request, :admitted]`.
   """
@@ -19,6 +22,7 @@ defmodule Cratis.Arc.Audit.Telemetry do
   @rehearsal "cratis.rehearsal"
   @elevated "cratis.selection.elevated"
   @action "cratis.audit.action"
+  @refusal "cratis.audit.refusal"
   @span_event "cratis.audit"
 
   @doc false
@@ -29,6 +33,8 @@ defmodule Cratis.Arc.Audit.Telemetry do
   def elevated, do: @elevated
   @doc false
   def action, do: @action
+  @doc false
+  def refusal, do: @refusal
   @doc false
   def span_event, do: @span_event
 
