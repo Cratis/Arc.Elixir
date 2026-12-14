@@ -238,3 +238,33 @@ defmodule ArcFixtures.Roles.Unavailable do
   @impl true
   def roles(_principal, _conn), do: {:error, :unavailable}
 end
+
+defmodule ScheduleSupport.SabbaticalEnded do
+  use Cratis.Chronicle.Events.EventType, id: "schedule-support-sabbatical-ended"
+
+  schema do
+    field :ends_at, :string
+  end
+end
+
+defmodule ScheduleSupport.EndsSabbatical do
+  @moduledoc "A command that schedules the end of what it records; read by the event model spec."
+  use Cratis.Arc.Command
+  allow_anonymous()
+
+  schema do
+    field :id, :uuid, key: true, required: true
+  end
+
+  def handle(%__MODULE__{}, _ctx) do
+    {:append,
+     [
+       %ArcFixtures.Authors.AuthorRegistered{name: "n"},
+       Cratis.Arc.Schedule.append(
+         "k",
+         ~U[2027-01-01 00:00:00Z],
+         %ScheduleSupport.SabbaticalEnded{ends_at: "2027-01-01T00:00:00Z"}
+       )
+     ]}
+  end
+end

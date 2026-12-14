@@ -6,6 +6,10 @@ defmodule Cratis.Arc.Chronicle do
   Appends the events a command returned to Chronicle: to production, or to the event store of the
   [rehearsal](`Cratis.Arc.Chronicle.Rehearsals`) the command runs in, registered with its merge setting first.
 
+  A command may also return `Cratis.Arc.Schedule`s: events for Chronicle to append when they are due. They go
+  in one append with the events (`Cratis.Chronicle.EventSequences.EventLog.append_many_with_schedules/3`), which
+  Chronicle commits in one transaction, so the events and the schedules exist together or not at all.
+
   Events are grouped by event source id, in the order returned, and each group is appended
   atomically (`Cratis.Chronicle.append_with_result/3` for one event, `append_many_with_result/3` for several). Constraint and concurrency violations
   become validation results (`"constraintViolation"`, `"concurrencyViolation"`) so a client can
@@ -14,8 +18,14 @@ defmodule Cratis.Arc.Chronicle do
 
   require Logger
 
-  alias Cratis.Arc.{Context, Validation}
-  alias Cratis.Chronicle.EventSequences.AppendResult
+  alias Cratis.Arc.{Context, Schedule, Validation}
+
+  alias Cratis.Chronicle.EventSequences.{
+    AppendResult,
+    EventForEventSourceId,
+    EventLog,
+    ScheduledEvent
+  }
 
   @doc """
   Appends `events` for a command whose key is `default_source`.
@@ -25,8 +35,16 @@ defmodule Cratis.Arc.Chronicle do
   @spec append(term(), String.t() | nil, Context.t()) ::
           :ok | {:error, [Cratis.Arc.ValidationResult.t()]}
   def append(events, default_source, %Context{} = ctx) do
+    {schedules, events} = events |> List.wrap() |> Enum.split_with(&match?(%Schedule{}, &1))
+
+    case schedules do
+      [] -> append_events(events, default_source, ctx)
+      _ -> append_with_schedules(events, schedules, default_source, ctx)
+    end
+  end
+
+  defp append_events(events, default_source, ctx) do
     events
-    |> List.wrap()
     |> Enum.reduce_while({:ok, []}, fn event, {:ok, acc} ->
       case target(event, default_source) do
         {:ok, pair} -> {:cont, {:ok, [pair | acc]}}
@@ -35,20 +53,108 @@ defmodule Cratis.Arc.Chronicle do
     end)
     |> case do
       :no_source ->
-        {:error,
-         [
-           Validation.error(
-             "The command returned an event but declares no key field and gave no event source id.",
-             [],
-             reason: "frameworkFailure"
-           )
-         ]}
+        {:error, [no_source()]}
 
       {:ok, pairs} ->
         Cratis.Arc.Chronicle.Rehearsals.ensure_registered(ctx)
         pairs |> Enum.reverse() |> group() |> append_groups(ctx)
     end
   end
+
+  # Events and schedules go in one append, which Chronicle commits in one transaction. The append is for one
+  # event log, so the events and the schedules are sent together whatever their event sources are.
+  defp append_with_schedules(events, schedules, default_source, ctx) do
+    with {:ok, entries} <- entries(events, default_source),
+         {:ok, scheduled} <- scheduled(schedules, default_source) do
+      Cratis.Arc.Chronicle.Rehearsals.ensure_registered(ctx)
+
+      case EventLog.append_many_with_schedules(entries, scheduled, options(ctx)) do
+        {:ok, _results} ->
+          :ok
+
+        {:error, {:constraint_violations, violations}} ->
+          {:error, constraint_errors(violations)}
+
+        {:error, {:concurrency_violations, violations}} ->
+          {:error, concurrency_errors(violations)}
+
+        {:error, {:append_errors, errors}} ->
+          {:error, schedule_errors(errors)}
+
+        {:error, reason} ->
+          {:error, [failure(reason)]}
+      end
+    else
+      :no_source -> {:error, [no_source()]}
+    end
+  end
+
+  defp entries(events, default_source) do
+    Enum.reduce_while(events, {:ok, []}, fn event, {:ok, acc} ->
+      case target(event, default_source) do
+        {:ok, {source, event}} ->
+          {:cont, {:ok, [%EventForEventSourceId{event_source_id: source, event: event} | acc]}}
+
+        :error ->
+          {:halt, :no_source}
+      end
+    end)
+    |> then(fn
+      {:ok, entries} -> {:ok, Enum.reverse(entries)}
+      other -> other
+    end)
+  end
+
+  defp scheduled(schedules, default_source) do
+    Enum.reduce_while(schedules, {:ok, []}, fn %Schedule{} = schedule, {:ok, acc} ->
+      case schedule_source(schedule, default_source) do
+        nil ->
+          {:halt, :no_source}
+
+        source ->
+          scheduled = ScheduledEvent.new(schedule.key, schedule.due, source, schedule.event)
+          {:cont, {:ok, [scheduled | acc]}}
+      end
+    end)
+    |> then(fn
+      {:ok, scheduled} -> {:ok, Enum.reverse(scheduled)}
+      other -> other
+    end)
+  end
+
+  defp schedule_source(%Schedule{source: nil}, default) when is_binary(default), do: default
+  defp schedule_source(%Schedule{source: nil}, _default), do: nil
+  defp schedule_source(%Schedule{source: source}, _default), do: source_id(source)
+
+  defp no_source do
+    Validation.error(
+      "The command returned an event but declares no key field and gave no event source id.",
+      [],
+      reason: "frameworkFailure"
+    )
+  end
+
+  # A refusal of the schedules carries "SchedulesRefused" or "SchedulesDelivering" first, then the reasons.
+  defp schedule_errors(["SchedulesDelivering" | _]),
+    do: [
+      Validation.error(
+        "A schedule of this command is being delivered right now. Try again in a moment.",
+        [],
+        reason: "schedulesDelivering"
+      )
+    ]
+
+  defp schedule_errors(["SchedulesRefused" | reasons]),
+    do: [
+      Validation.error(
+        "A schedule of this command was refused: #{Enum.join(reasons, " ")}",
+        [],
+        reason: "schedulesRefused"
+      )
+    ]
+
+  defp schedule_errors(errors),
+    do: for(e <- errors, do: Validation.error(e, [], reason: "frameworkFailure"))
 
   defp target({source, event}, _default) when is_struct(event),
     do: {:ok, {source_id(source), event}}
@@ -107,23 +213,28 @@ defmodule Cratis.Arc.Chronicle do
     ctx.chronicle ++ base ++ identity
   end
 
-  defp violations(%AppendResult{} = result) do
-    constraint =
-      for v <- result.constraint_violations do
-        Validation.error(v.message, [],
-          reason: "constraintViolation",
-          reason_detail: v.constraint_name
-        )
-      end
+  defp constraint_errors(violations) do
+    for v <- violations do
+      Validation.error(Map.get(v, :message, Map.get(v, :Message, "")), [],
+        reason: "constraintViolation",
+        reason_detail: Map.get(v, :constraint_name, Map.get(v, :ConstraintName))
+      )
+    end
+  end
 
-    concurrency =
-      for v <- result.concurrency_violations do
-        Validation.error(
-          "The event source '#{v.event_source_id}' changed since it was read.",
-          [],
-          reason: "concurrencyViolation"
-        )
-      end
+  defp concurrency_errors(violations) do
+    for v <- violations do
+      Validation.error(
+        "The event source '#{Map.get(v, :event_source_id, Map.get(v, :EventSourceId, ""))}' changed since it was read.",
+        [],
+        reason: "concurrencyViolation"
+      )
+    end
+  end
+
+  defp violations(%AppendResult{} = result) do
+    constraint = constraint_errors(result.constraint_violations)
+    concurrency = concurrency_errors(result.concurrency_violations)
 
     other = for e <- result.errors, do: Validation.error(e, [], reason: "frameworkFailure")
 
