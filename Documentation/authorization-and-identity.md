@@ -20,6 +20,34 @@ On a read model, `authorize` applies to every query in the module. A single quer
 
 A caller who is not signed in and hits a requirement gets `isAuthorized: false` with status 403 and the reason in `authorizationFailureReason`. Authorization runs before binding and validation, so a denied caller learns nothing about the request's validity.
 
+## Declare roles as modules
+
+A role can be a module. Write `use Cratis.Arc.Role` in it: the last segment of the module name is the name of the role, and the summary of its `@moduledoc` is the description. This is the same idea as naming audiences for availability, and it keeps the role, what it carries and where it is required together, so a misspelled role is a compile error and not a role nobody holds.
+
+```elixir
+defmodule MyApp.Roles.Reader do
+  @moduledoc "Reads the workspace."
+  use Cratis.Arc.Role
+end
+
+defmodule MyApp.Roles.Maintainer do
+  @moduledoc "Runs the workspace."
+  use Cratis.Arc.Role,
+    name: "workspace-maintainer",
+    carries: [MyApp.Roles.Reader, "cratis-identity:access-administrator"],
+    operator_only: true
+end
+
+# In a command or a read model:
+authorize roles: [MyApp.Roles.Maintainer, MyApp.Roles.Reader]
+```
+
+`name:` pins the name when it must differ from the module, which is what to do when the role already exists as a claim. `carries:` lists the roles a holder also holds, as modules or as names for roles that are not modules of this application, such as the roles of Cratis Identity. `operator_only: true` says that only the operator may assign the role. `authorize roles:` takes role modules and names alike, so existing declarations keep working.
+
+Arc finds role modules where it finds commands and read models. A role without a module is declared with the application's `roles:` option: `roles: [[name: "Support", description: "Helps customers", carries: [MyApp.Roles.Reader]]]`. Declaring a role grants it to nobody and changes no check.
+
+`GET /.cratis/authorization` answers the declared roles, ordered by name, with their `description`, `carries` and `operatorOnly`, and the `roles`, `policies` and `allowsAnonymous` of every command and query, in the shape of Arc on .NET. A role that an operation names without a declaration is in it with an empty description. A role declared twice with different content, one that carries itself and one with a blank name raise.
+
 ## Policies
 
 A policy is a module that decides from the full context. Register it by name on the application.
@@ -301,7 +329,7 @@ On success `Cratis.Arc.Principal.actor/1` returns the acting principal and `Crat
 
 ## Discovery routes
 
-`/.cratis/commands`, `/.cratis/queries`, `/.cratis/identity-details/schema`, `/.cratis/users` and `/.cratis/tenants` list your operations, schemas and development fixtures to anyone who can reach them. `/.cratis/structure`, `/.cratis/availability/model` and `/.cratis/rehearsals` describe the application to tooling the same way. By default they require an authenticated caller (401 otherwise). Set `introspection: :anonymous` for development, or `introspection: false` to remove them. `/.cratis/me` is not affected. See [Configuration](configuration.md).
+`/.cratis/commands`, `/.cratis/queries`, `/.cratis/authorization`, `/.cratis/identity-details/schema`, `/.cratis/users` and `/.cratis/tenants` list your operations, schemas and development fixtures to anyone who can reach them. `/.cratis/structure`, `/.cratis/availability/model` and `/.cratis/rehearsals` describe the application to tooling the same way. By default they require an authenticated caller (401 otherwise). Set `introspection: :anonymous` for development, or `introspection: false` to remove them. `/.cratis/me` is not affected. See [Configuration](configuration.md).
 
 ## Next steps
 

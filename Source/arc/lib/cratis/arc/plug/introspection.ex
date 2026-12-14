@@ -22,6 +22,9 @@ defmodule Cratis.Arc.Plug.Introspection do
       {"GET", "/.cratis/structure"} ->
         catalog(conn, app, state, build: &structure/2)
 
+      {"GET", "/.cratis/authorization"} ->
+        catalog(conn, app, state, build: &authorization/2)
+
       {"GET", "/.cratis/availability/model"} ->
         if Cratis.Arc.Availability.enabled?(app),
           do: catalog(conn, app, state, build_in: &availability_model/3, per_user: true),
@@ -177,6 +180,8 @@ defmodule Cratis.Arc.Plug.Introspection do
       }
     end
   end
+
+  defp authorization(state, _config), do: Cratis.Arc.AuthorizationManifest.build(state)
 
   defp structure(state, config),
     do:
