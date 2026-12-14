@@ -36,6 +36,8 @@ defmodule Cratis.Arc.Application do
     * `:chronicle` - options given to every Chronicle call, for example `[client: MyApp.Chronicle]`
     * `:authentication` - a list of `Cratis.Arc.Authentication` handler modules, run in order
     * `:policies` - `[name: PolicyModule]` for `Cratis.Arc.Policy`
+    * `:roles` - roles declared without a `Cratis.Arc.Role` module, each `[name:, description:, carries:, operator_only:]`;
+      role modules are found like commands. Both are in `GET /.cratis/authorization`
     * `:filters` - `Cratis.Arc.Filter` modules: cross-cutting rules that run for every command and query
     * `:tenant_header` - default `"x-cratis-tenant-id"`; the header the `:header` tenancy resolver
       reads, and the fallback of the `:subdomain` one
@@ -50,7 +52,7 @@ defmodule Cratis.Arc.Application do
       ones). Default: no headers. See [Tenancy](Documentation/tenancy.md#development-context)
     * `:correlation_header` - default `"x-correlation-id"`
     * `:max_body_bytes` - request body limit; default `1_000_000`
-    * `:introspection` - who may read the discovery routes (`/.cratis/commands`, `/.cratis/queries`,
+    * `:introspection` - who may read the discovery routes (`/.cratis/commands`, `/.cratis/queries`, `/.cratis/authorization`,
       `/.cratis/identity-details/schema`, `/.cratis/users`, `/.cratis/tenants`): `:authenticated`
       (default), `:anonymous` or `false` to remove them. `/.cratis/me` is not affected
     * `:event_model` - serve the event model explorer at `/.cratis/event-model`, see `Cratis.Arc.EventModel`:
@@ -125,6 +127,7 @@ defmodule Cratis.Arc.Application do
       claims_transformations: [],
       roles_providers: [],
       policies: [],
+      roles: [],
       filters: [],
       tenant_header: "x-cratis-tenant-id",
       tenancy: [],
@@ -222,6 +225,7 @@ defmodule Cratis.Arc.Application do
       message_catalog: message_catalog,
       commands: commands,
       read_models: read_models,
+      roles: Cratis.Arc.Role.modules(modules),
       command_routes: command_routes,
       query_routes: query_routes,
       query_names: query_names,

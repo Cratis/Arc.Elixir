@@ -7,7 +7,7 @@ defmodule Cratis.Arc.Authorization do
 
   Declare requirements on the artifact:
 
-      authorize roles: ["admin"]      # at least one role
+      authorize roles: ["admin"]      # at least one role; a role is its name or a `Cratis.Arc.Role` module
       authorize :authenticated        # any signed-in caller
       authorize policy: :can_publish  # a named `Cratis.Arc.Policy`
       allow_anonymous()
@@ -35,7 +35,7 @@ defmodule Cratis.Arc.Authorization do
   def normalize(:authenticated), do: %{open() | authenticated?: true}
 
   def normalize(opts) when is_list(opts) do
-    roles = Keyword.get(opts, :roles, [])
+    roles = opts |> Keyword.get(:roles, []) |> Enum.map(&Cratis.Arc.Role.name/1)
 
     %{
       open()
