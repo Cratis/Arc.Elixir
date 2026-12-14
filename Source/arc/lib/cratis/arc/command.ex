@@ -32,6 +32,10 @@ defmodule Cratis.Arc.Command do
     * `{:append, events}` - append one event or a list to Chronicle. The event source id is the
       command's `key: true` field; wrap an event as `{event_source_id, event}` to target another.
     * `{:append, events, response}` - append and return a value to the client.
+
+  Beside the events, `events` may hold `Cratis.Arc.Schedule`s: events for Chronicle to append when they are due.
+  They are sent in one append with the events, which Chronicle commits in one transaction, so a command that
+  records a fact and the moment it ends (`TrialGranted` and a scheduled `TrialExpired`) either records both or neither.
     * `{:ok, response}` - succeed without recording an event, for example a command that only
       calls a collaborator. Prefer `{:append, ...}` for state changes.
     * `{:error, results}` - reject with a list of (or one) `Cratis.Arc.ValidationResult`.

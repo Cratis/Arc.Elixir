@@ -89,6 +89,31 @@ Only `handle/2` is required. The order is validate, `provide/2`, then `handle/2`
 
 A command either records what happened or is rejected. Prefer `{:append, …}` for state changes; `{:ok, response}` is for the rare command with nothing to record.
 
+### Scheduling together with an append
+
+A command that records a fact and the moment it ends makes two changes that belong together. Return both: `Cratis.Arc.Schedule.append/3,4`
+names an event for Chronicle to append when it is due, beside the events to append now.
+
+```elixir
+def handle(%__MODULE__{id: id, days: days}, _ctx) do
+  ends = DateTime.add(DateTime.utc_now(), days * 86_400, :second)
+
+  {:append,
+   [
+     {id, %TrialGranted{days: days}},
+     # Same key, so granting again replaces the pending end.
+     Cratis.Arc.Schedule.append("trial:#{id}", ends, id, %TrialExpired{ends_at: DateTime.to_iso8601(ends)})
+   ]}
+end
+```
+
+Arc sends the events and the schedules in one append and Chronicle commits them in one transaction: either both exist or neither does, so a
+refused event never leaves a schedule behind and a crash never leaves a fact that never ends. A refused schedule (an unregistered type,
+personal or protected data) refuses the command with a `"schedulesRefused"` validation result; a key that is being delivered at that moment
+is `"schedulesDelivering"`, which a client may retry. The scheduled event is frozen when the command runs, so it carries what it needs. The
+kernel must advertise `append-with-schedules` (Chronicle 19.245.0 or later); against an older one the command fails with a
+`"frameworkFailure"` and nothing is appended. Specs move the in-memory kernel's clock with `Cratis.Chronicle.Testing.advance_time/2`.
+
 To target an event source other than the key, wrap the event: `{:append, {other_id, event}}`. A command whose handler returns an event but declares no `key: true` field and gives no source id is rejected with a `frameworkFailure` result.
 
 Events go to Chronicle with the principal as identity and the request's correlation id. Events for different sources append in separate calls, grouped in order; events for one source append atomically.
