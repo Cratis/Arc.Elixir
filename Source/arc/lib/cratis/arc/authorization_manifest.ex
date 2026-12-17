@@ -28,7 +28,7 @@ defmodule Cratis.Arc.AuthorizationManifest do
 
     referenced =
       for o <- operations, name <- o["roles"], not Map.has_key?(roles, name), into: %{} do
-        {name, %{name: name, description: "", carries: [], operator_only: false}}
+        {name, %{name: name, description: "", carries: [], operator_only: false, system_owner: false}}
       end
 
     %{
@@ -79,7 +79,8 @@ defmodule Cratis.Arc.AuthorizationManifest do
       "name" => declaration.name,
       "description" => declaration.description,
       "carries" => declaration.carries,
-      "operatorOnly" => declaration.operator_only
+      "operatorOnly" => declaration.operator_only,
+      "systemOwner" => declaration.system_owner
     }
   end
 

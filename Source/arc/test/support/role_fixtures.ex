@@ -14,6 +14,11 @@ defmodule ArcRoles.Maintainer do
     operator_only: true
 end
 
+defmodule ArcRoles.Staff do
+  @moduledoc "Runs the service."
+  use Cratis.Arc.SystemOwnerRole
+end
+
 defmodule ArcRoles.Workspace.Rename do
   @moduledoc false
   use Cratis.Arc.Command
@@ -44,6 +49,7 @@ defmodule ArcRoles.App do
     artifacts: [
       ArcRoles.Reader,
       ArcRoles.Maintainer,
+      ArcRoles.Staff,
       ArcRoles.Workspace.Rename,
       ArcRoles.Workspace.Audit
     ],
