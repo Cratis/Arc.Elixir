@@ -22,7 +22,7 @@ defmodule Cratis.Arc.EventModel.Screenplay do
     |> Enum.map_join("\n", &module/1)
   end
 
-  # A read model is declared once; a later view over the same model only queries it.
+  # A named read model is declared once; views over one struct can declare different names.
   defp declare_models_once(nodes) do
     {nodes, _seen} = walk(nodes, MapSet.new())
     nodes
@@ -32,11 +32,15 @@ defmodule Cratis.Arc.EventModel.Screenplay do
     Enum.map_reduce(nodes, seen, fn node, seen ->
       {slices, seen} =
         Enum.map_reduce(node.slices, seen, fn slice, seen ->
-          if slice.model != nil and MapSet.member?(seen, slice.model),
+          key =
+            if slice.model,
+              do: {slice.model, model_identifier(slice.model, read_model_name(slice))}
+
+          if key && MapSet.member?(seen, key),
             do: {Map.put(slice, :declares_model?, false), seen},
             else:
               {Map.put(slice, :declares_model?, true),
-               if(slice.model, do: MapSet.put(seen, slice.model), else: seen)}
+               if(key, do: MapSet.put(seen, key), else: seen)}
         end)
 
       {children, seen} = walk(node.children, seen)
@@ -155,6 +159,8 @@ defmodule Cratis.Arc.EventModel.Screenplay do
   defp read_model_name(%{read_models: [%{id: id, name: name} | _]}) when is_binary(id), do: name
   defp read_model_name(_), do: nil
 
+  defp model_identifier(model, name), do: ident(name || short(model))
+
   defp read_model(nil, _name, _depth), do: []
 
   defp read_model(model, model_name, depth) do
@@ -163,7 +169,7 @@ defmodule Cratis.Arc.EventModel.Screenplay do
     [
       indent(depth),
       "readmodel ",
-      ident(model_name || short(model)),
+      model_identifier(model, model_name),
       "\n",
       for field <- Cratis.Arc.Schema.model_fields(model) do
         [
@@ -180,7 +186,7 @@ defmodule Cratis.Arc.EventModel.Screenplay do
 
   defp query(query, model, model_name, depth) do
     pad = indent(depth + 1)
-    returns = if model, do: ident(model_name || short(model)), else: "String"
+    returns = if model, do: model_identifier(model, model_name), else: "String"
 
     [
       indent(depth),

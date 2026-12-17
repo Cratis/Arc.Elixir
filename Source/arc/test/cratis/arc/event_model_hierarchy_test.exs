@@ -4,6 +4,8 @@
 defmodule Cratis.Arc.EventModelHierarchyTest do
   use ExUnit.Case, async: true
 
+  alias Cratis.Arc.Descriptor
+  alias Cratis.Arc.Descriptor.Query
   alias Cratis.Arc.EventModel.{Documents, Order, Validation}
 
   defp event(name, owner),
@@ -192,6 +194,28 @@ defmodule Cratis.Arc.EventModelHierarchyTest do
       assert length(String.split(root.source, "readmodel Author\n")) == 2
       assert root.source =~ "produces Added\n          for id\n"
       _ = documents
+    end
+
+    test "declare the distinct result models of queries over the same struct" do
+      list = %{
+        view("Authors", "List", [], %{})
+        | read_models: [%Descriptor{id: "author-list", name: "AuthorList"}],
+          queries: [%Query{name: :list_authors}]
+      }
+
+      details = %{
+        view("Authors", "Details", [], %{})
+        | read_models: [%Descriptor{id: "author-details", name: "AuthorDetails"}],
+          queries: [%Query{name: :get_author, many?: false}]
+      }
+
+      [root | _] = Documents.build(%{name: "App", slices: [list, details], problems: []}, "app")
+
+      assert root.source =~ "query ListAuthors => AuthorList[]\n"
+      assert root.source =~ "query GetAuthor => AuthorDetails\n"
+
+      declared = Regex.scan(~r/^\s*readmodel (\w+)$/m, root.source, capture: :all_but_first)
+      assert Enum.sort(declared) == [["AuthorDetails"], ["AuthorList"]]
     end
 
     test "leave a link out when the producer is not in the document", %{documents: documents} do
