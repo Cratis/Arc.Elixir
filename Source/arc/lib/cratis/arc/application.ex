@@ -56,7 +56,7 @@ defmodule Cratis.Arc.Application do
       `/.cratis/identity-details/schema`, `/.cratis/users`, `/.cratis/tenants`): `:authenticated`
       (default), `:anonymous` or `false` to remove them. `/.cratis/me` is not affected
     * `:event_model` - serve the event model explorer at `/.cratis/event-model`, see `Cratis.Arc.EventModel`:
-      `:auto` (default; development only), `true` or `false`. `:event_model_apps` lists further OTP
+      default `false`; opt in with `event_model: true` in `config/dev.exs`. `:event_model_apps` lists further OTP
       applications whose embedded event models it shows
     * `:localization` - opt-in UI language policy; see `Cratis.Arc.Localization`
     * `:message_catalogs` - application message catalogs registered together at initialization
@@ -80,7 +80,7 @@ defmodule Cratis.Arc.Application do
     * `:switching` - what callers may switch, see `Cratis.Arc.Switching`: `allow_tenant_switching`,
       `allow_rehearsal_switching` and `policy`
     * `:development_host` - whether this is a development host, where a rehearsal and availability overrides
-      are accepted as sent: `:auto` (default; under Mix in `:dev`), `true` or `false`
+      are accepted as sent; default `false`. Opt in with `development_host: true` in `config/dev.exs`
     * `:rehearsal_configuration` - the configuration keys of the OTP application that integrations read per
       rehearsal, reported at startup when a rehearsal has none of its own, see
       `Cratis.Arc.Rehearsals.Configuration`; default `[]`
@@ -134,7 +134,7 @@ defmodule Cratis.Arc.Application do
       correlation_header: "x-correlation-id",
       max_body_bytes: 1_000_000,
       introspection: :authenticated,
-      event_model: :auto,
+      event_model: false,
       event_model_apps: [],
       trust_forwarded_identity_headers: false,
       forwarded_identity: [enabled: false, audience: "", keys: []],
@@ -148,13 +148,24 @@ defmodule Cratis.Arc.Application do
       ],
       rehearsals: [],
       switching: [],
-      development_host: :auto,
+      development_host: false,
       rehearsal_configuration: [],
       audit: Cratis.Arc.Audit.Logging,
       expose_exceptions: false
     ]
     |> Keyword.merge(compile_opts)
     |> Keyword.merge(runtime)
+    |> validate_opt_in!(:development_host)
+    |> validate_opt_in!(:event_model)
+  end
+
+  defp validate_opt_in!(config, option) do
+    if config[option] == :auto do
+      raise ArgumentError,
+            "#{option}: :auto is no longer supported. Set #{option}: true in config/dev.exs to opt in."
+    end
+
+    config
   end
 
   @doc """
@@ -341,6 +352,8 @@ defmodule Cratis.Arc.Application do
     @moduledoc false
     use Elixir.Supervisor
 
+    require Logger
+
     def start_link(app, _init_arg),
       do: Elixir.Supervisor.start_link(__MODULE__, app, name: Module.concat(app, Supervisor))
 
@@ -362,6 +375,13 @@ defmodule Cratis.Arc.Application do
     @impl true
     def init(app) do
       Cratis.Arc.Application.refresh(app)
+
+      if Cratis.Arc.Rehearsals.development?(app) do
+        Logger.warning(
+          "#{inspect(app)} is running with development_host: true; rehearsals and availability overrides are accepted as sent."
+        )
+      end
+
       Cratis.Arc.Rehearsals.Configuration.report(app)
 
       children = [

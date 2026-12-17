@@ -61,6 +61,7 @@ defmodule Cratis.Arc.Rehearsals do
   alias Cratis.Arc.Rehearsals.{Context, Duplicate, Gates, InvalidName, Overrides, Rehearsal}
 
   @rehearsal_header "x-cratis-rehearsal"
+  @expected_rehearsal_header "x-cratis-expected-rehearsal"
   @branch_header "x-cratis-branch"
   @overrides_header "x-cratis-availability-overrides"
   @permission_header "x-cratis-availability-override-permission"
@@ -69,6 +70,10 @@ defmodule Cratis.Arc.Rehearsals do
   @doc "The header a request asks for a rehearsal with."
   @spec rehearsal_header() :: String.t()
   def rehearsal_header, do: @rehearsal_header
+
+  @doc "The header a request states its expected rehearsal with, without selecting it."
+  @spec expected_rehearsal_header() :: String.t()
+  def expected_rehearsal_header, do: @expected_rehearsal_header
 
   @doc "The branch header, which Arc never accepts from a caller."
   @spec branch_header() :: String.t()
@@ -342,15 +347,11 @@ defmodule Cratis.Arc.Rehearsals do
 
   @doc """
   Whether the application runs on a development host, where rehearsals and overrides are accepted as sent and
-  user switching is possible. The `:development_host` option decides: `:auto` (default) under Mix in `:dev`,
-  `true` or `false` outright. A release is never a development host unless told so.
+  user switching is possible. This requires `development_host: true`, regardless of the Mix environment.
   """
   @spec development?(module()) :: boolean()
   def development?(app) do
-    case Keyword.get(Cratis.Arc.Application.state(app).config, :development_host, :auto) do
-      :auto -> Code.ensure_loaded?(Mix) and function_exported?(Mix, :env, 0) and Mix.env() == :dev
-      value -> value == true
-    end
+    Cratis.Arc.Application.state(app).config[:development_host] == true
   end
 end
 

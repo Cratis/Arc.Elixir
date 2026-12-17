@@ -37,7 +37,7 @@ config :my_app, MyApp.Arc, introspection: :authenticated
 | `availability` | not set | `[definition:, audience_source:, suspension_source:, pubsub:]`, see [Availability](availability.md) |
 | `rehearsals` | `[]` | The declared rehearsals, `[[name:, description:, available:, authorize:, overrides:, grants:, suspends:, chronicle:]]`, see [Rehearsals](rehearsals.md) |
 | `switching` | `[]` (everything off) | What callers may switch: `allow_tenant_switching:`, `allow_rehearsal_switching:` and `policy:`. See [Switching settings](rehearsals.md#switching-settings) |
-| `development_host` | `:auto` | Whether this is a development host, where a rehearsal and availability overrides are accepted as sent: `:auto` (under Mix in `:dev`, never in a release), `true` or `false` |
+| `development_host` | `false` | Set to `true` in `config/dev.exs` to accept rehearsals and availability overrides as sent. Mix `:dev` no longer enables it, and `:auto` is rejected. See [Rehearsals](rehearsals.md) |
 | `rehearsal_configuration` | `[]` | Configuration keys of the OTP application that integrations read per rehearsal, reported at startup when a rehearsal has none of its own. See [Configuration per rehearsal](rehearsals.md#configuration-per-rehearsal) |
 | `audit` | `Cratis.Arc.Audit.Logging` | The `Cratis.Arc.Audit` module that records switching; `Cratis.Arc.Audit.Chronicle` also appends to Chronicle. See [Auditing switching](rehearsals.md#auditing-switching) |
 | `localization` | not set | UI language policy; see [Localization](localization.md) |
