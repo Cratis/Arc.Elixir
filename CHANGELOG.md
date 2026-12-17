@@ -43,7 +43,7 @@
 
 ### Changed
 
-- **Development hosts require an explicit opt-in.** Arc warns at startup when rehearsals and availability overrides are accepted as sent. If you relied on the Mix `:dev` environment to enable this mode, set `development_host: true` in `config/dev.exs`; `:auto` is no longer supported. (#82)
+- **Breaking: development hosts require an explicit opt-in.** Arc warns at startup when rehearsals and availability overrides are accepted as sent. If you relied on the Mix `:dev` environment to enable this mode, set `development_host: true` in `config/dev.exs`; `:auto` is no longer supported. (#82)
 - **MongoDB collections are named in the plural, as on .NET.** `cratis_arc_mongodb` names the collection of `Book` `Books` (`books` with `:camel_case`; `Family` is `Families`), as `DefaultNamingPolicy` and `CamelCaseNamingPolicy` do in Arc on .NET. Pass `naming_policy: {:camel_case, pluralize: false}`, or `collection:` on a document, to keep singular names.
 - **Arc requires Chronicle for Elixir 5.3** (`{:cratis_chronicle, "~> 5.3"}`), the first release with rehearsals and branches.
 - **Breaking: overrides only inside rehearsals.** Outside a development host availability overrides apply only inside a rehearsal that declares `overrides:`, for callers who pass its gates; production always runs as declared and `/.cratis/me` reports `overrides: none` there. `GET /.cratis/rehearsals/selectable` reports the permission inside the rehearsal asked about and is served only with `allow_rehearsal_switching`.
