@@ -14,10 +14,15 @@ defmodule Cratis.Arc.MongoDB.NamingPolicy do
 
   The built-in policies are
 
-    * `:none` (default) - names exactly as defined: field `display_name` is stored as
-      `"display_name"` and `MyApp.Books.Book` lives in the collection `"Book"`
-    * `:camel_case` - `"displayName"` and `"book"`, matching the names of the wire format
-    * `:snake_case` - `"display_name"` and `"book"`
+    * `:none` (default) - members as defined: field `display_name` is stored as `"display_name"`
+    * `:camel_case` - `"displayName"`, matching the names of the wire format
+    * `:snake_case` - `"display_name"`
+
+  A collection is named for its document module **in the plural**, as Arc on .NET does (its default
+  `pluralizeReadModels` is true): `MyApp.Books.Book` lives in `"Books"` with `:none`, in
+  `"books"` with `:camel_case` and `:snake_case`, and `Family` in `"Families"`. See
+  `Cratis.Arc.MongoDB.Pluralizer`. Say `{:camel_case, pluralize: false}` (likewise for the others) for the
+  singular, or `collection:` on one document for an exceptional name.
 
   or a module implementing this behaviour. The `id` field is always stored as `_id`.
   """
@@ -34,6 +39,21 @@ defmodule Cratis.Arc.MongoDB.NamingPolicy do
   def resolve(:camel_case), do: Cratis.Arc.MongoDB.NamingPolicy.CamelCase
   def resolve(:snake_case), do: Cratis.Arc.MongoDB.NamingPolicy.SnakeCase
   def resolve(nil), do: Cratis.Arc.MongoDB.NamingPolicy.None
+
+  def resolve({policy, opts})
+      when policy in [:none, :camel_case, :snake_case] and is_list(opts) do
+    case Keyword.get(opts, :pluralize, true) do
+      true ->
+        resolve(policy)
+
+      false ->
+        Module.concat(
+          Cratis.Arc.MongoDB.NamingPolicy.Singular,
+          policy |> Atom.to_string() |> Macro.camelize()
+        )
+    end
+  end
+
   def resolve(module) when is_atom(module), do: module
 
   @doc false
@@ -42,22 +62,72 @@ defmodule Cratis.Arc.MongoDB.NamingPolicy do
 end
 
 defmodule Cratis.Arc.MongoDB.NamingPolicy.None do
-  @moduledoc "Names exactly as defined."
+  @moduledoc "Members as defined, collections in the plural."
   @behaviour Cratis.Arc.MongoDB.NamingPolicy
 
   @impl true
   def property_name(name), do: name
 
   @impl true
-  def collection_name(module), do: Cratis.Arc.MongoDB.NamingPolicy.type_name(module)
+  def collection_name(module),
+    do:
+      module
+      |> Cratis.Arc.MongoDB.NamingPolicy.type_name()
+      |> Cratis.Arc.MongoDB.Pluralizer.pluralize()
 end
 
 defmodule Cratis.Arc.MongoDB.NamingPolicy.CamelCase do
-  @moduledoc "`camelCase` members and collections."
+  @moduledoc "`camelCase` members and collections, collections in the plural."
   @behaviour Cratis.Arc.MongoDB.NamingPolicy
 
   @impl true
   def property_name(name), do: Cratis.Arc.Naming.camel(name)
+
+  @impl true
+  def collection_name(module) do
+    {first, rest} =
+      module
+      |> Cratis.Arc.MongoDB.NamingPolicy.type_name()
+      |> Cratis.Arc.MongoDB.Pluralizer.pluralize()
+      |> String.split_at(1)
+
+    String.downcase(first) <> rest
+  end
+end
+
+defmodule Cratis.Arc.MongoDB.NamingPolicy.SnakeCase do
+  @moduledoc "`snake_case` members and collections, collections in the plural."
+  @behaviour Cratis.Arc.MongoDB.NamingPolicy
+
+  @impl true
+  def property_name(name), do: Macro.underscore(name)
+
+  @impl true
+  def collection_name(module),
+    do:
+      module
+      |> Cratis.Arc.MongoDB.NamingPolicy.type_name()
+      |> Cratis.Arc.MongoDB.Pluralizer.pluralize()
+      |> Macro.underscore()
+end
+
+defmodule Cratis.Arc.MongoDB.NamingPolicy.Singular.None do
+  @moduledoc "Members as defined, collections in the singular."
+  @behaviour Cratis.Arc.MongoDB.NamingPolicy
+
+  @impl true
+  def property_name(name), do: Cratis.Arc.MongoDB.NamingPolicy.None.property_name(name)
+
+  @impl true
+  def collection_name(module), do: Cratis.Arc.MongoDB.NamingPolicy.type_name(module)
+end
+
+defmodule Cratis.Arc.MongoDB.NamingPolicy.Singular.CamelCase do
+  @moduledoc "`camelCase` members and collections, collections in the singular."
+  @behaviour Cratis.Arc.MongoDB.NamingPolicy
+
+  @impl true
+  def property_name(name), do: Cratis.Arc.MongoDB.NamingPolicy.CamelCase.property_name(name)
 
   @impl true
   def collection_name(module) do
@@ -66,12 +136,12 @@ defmodule Cratis.Arc.MongoDB.NamingPolicy.CamelCase do
   end
 end
 
-defmodule Cratis.Arc.MongoDB.NamingPolicy.SnakeCase do
-  @moduledoc "`snake_case` members and collections."
+defmodule Cratis.Arc.MongoDB.NamingPolicy.Singular.SnakeCase do
+  @moduledoc "`snake_case` members and collections, collections in the singular."
   @behaviour Cratis.Arc.MongoDB.NamingPolicy
 
   @impl true
-  def property_name(name), do: Macro.underscore(name)
+  def property_name(name), do: Cratis.Arc.MongoDB.NamingPolicy.SnakeCase.property_name(name)
 
   @impl true
   def collection_name(module),

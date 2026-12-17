@@ -68,6 +68,25 @@ defmodule ArcFixtures.Web.AuthorsLive do
   end
 end
 
+defmodule ArcFixtures.Web.AuthorsStreamLive do
+  use Phoenix.LiveView
+  use Cratis.Arc.LiveView, application: ArcFixtures.App
+
+  alias ArcFixtures.Authors.Listing.Authors
+
+  def mount(_params, _session, socket),
+    do: {:ok, stream_observable(socket, :authors, Authors, :live_authors)}
+
+  def render(assigns) do
+    ~H"""
+    <ul id="authors" phx-update="stream">
+      <li :for={{dom_id, author} <- @streams.authors} id={dom_id}>{author.name}</li>
+    </ul>
+    <p id="ready">{@authors_result.ready?}</p>
+    """
+  end
+end
+
 defmodule ArcFixtures.Web.Router do
   use Phoenix.Router
   import Phoenix.LiveView.Router
@@ -81,6 +100,7 @@ defmodule ArcFixtures.Web.Router do
   scope "/" do
     pipe_through(:browser)
     live("/authors", ArcFixtures.Web.AuthorsLive)
+    live("/authors/stream", ArcFixtures.Web.AuthorsStreamLive)
   end
 end
 

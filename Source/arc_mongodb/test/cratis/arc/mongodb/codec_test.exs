@@ -95,9 +95,13 @@ defmodule Cratis.Arc.MongoDB.CodecTest do
     end
 
     test "collections are named by the policy unless the document names its own" do
-      assert Codec.collection_name(MongoFixtures.Shelf, @none) == "Shelf"
-      assert Codec.collection_name(MongoFixtures.Shelf, @camel) == "shelf"
-      assert Codec.collection_name(MongoFixtures.Shelf, NamingPolicy.SnakeCase) == "shelf"
+      assert Codec.collection_name(MongoFixtures.Shelf, @none) == "Shelves"
+      assert Codec.collection_name(MongoFixtures.Shelf, @camel) == "shelves"
+      assert Codec.collection_name(MongoFixtures.Shelf, NamingPolicy.SnakeCase) == "shelves"
+
+      assert Codec.collection_name(MongoFixtures.Shelf, NamingPolicy.Singular.CamelCase) ==
+               "shelf"
+
       assert Codec.collection_name(Book, @camel) == "books"
     end
   end

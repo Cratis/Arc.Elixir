@@ -14,7 +14,7 @@ defmodule Cratis.Arc.Plug.HubSession do
   # The subscriptions send `{:arc_query_result, query_id, result}` to the process that started
   # them; the transport forwards that to `result/3`.
 
-  alias Cratis.Arc.{QueryResult, Subscription}
+  alias Cratis.Arc.{ChangeSet, QueryResult, Subscription}
 
   @keep_alive_ms 10_000
   @max_revision 9_007_199_254_740_991
@@ -190,7 +190,7 @@ defmodule Cratis.Arc.Plug.HubSession do
               pid: pid,
               revision: revision,
               mode: mode(request["transferMode"]),
-              ordered?: ordered?(opts),
+              ordered?: ChangeSet.ordered?(opts),
               previous: nil
             }
 
@@ -218,8 +218,6 @@ defmodule Cratis.Arc.Plug.HubSession do
   end
 
   defp mode(_), do: :default
-
-  defp ordered?(opts), do: opts[:sort_by] not in [nil, ""] or opts[:page_size] not in [nil, 0]
 
   # Full mode sends snapshots. Delta mode sends a snapshot first and then only the change set,
   # except for ordered or paged queries, where a position matters and the snapshot goes too.
@@ -260,43 +258,9 @@ defmodule Cratis.Arc.Plug.HubSession do
     do: Map.put(wire, "changeSet", change_set.wire)
 
   defp change_set(previous, current) do
-    identity? = Enum.all?(current ++ (previous || []), &has_id?/1)
-
-    cond do
-      previous == nil ->
-        %{identity?: identity?, wire: wire_set(current, [], [])}
-
-      identity? ->
-        before = Map.new(previous, &{id_of(&1), &1})
-        now = Map.new(current, &{id_of(&1), &1})
-
-        added = for item <- current, not Map.has_key?(before, id_of(item)), do: item
-
-        replaced =
-          for item <- current,
-              Map.has_key?(before, id_of(item)),
-              Map.fetch!(before, id_of(item)) != item,
-              do: item
-
-        removed = for item <- previous, not Map.has_key?(now, id_of(item)), do: item
-        %{identity?: true, wire: wire_set(added, replaced, removed)}
-
-      true ->
-        added = current -- previous
-        removed = previous -- current
-        %{identity?: false, wire: wire_set(added, [], removed)}
-    end
+    change_set = ChangeSet.diff(previous, current)
+    %{identity?: change_set.identity?, wire: ChangeSet.to_wire(change_set)}
   end
-
-  defp wire_set(added, replaced, removed),
-    do: %{"added" => added, "replaced" => replaced, "removed" => removed}
-
-  defp has_id?(item) when is_map(item), do: id_key(item) != nil
-  defp has_id?(_), do: false
-
-  defp id_of(item), do: Map.fetch!(item, id_key(item))
-
-  defp id_key(item), do: Enum.find(Map.keys(item), &(String.downcase(to_string(&1)) == "id"))
 
   defp stop_existing(state, query_id) do
     case Map.pop(state.subscriptions, query_id) do

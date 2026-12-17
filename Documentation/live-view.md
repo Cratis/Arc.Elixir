@@ -35,6 +35,35 @@ After `mount`, `@authors` holds the list and `@authors_result` the full `Cratis.
 
 `assign_observable` subscribes only once the socket is connected, so the static render is a one-shot read. The subscription is a process that ends with the LiveView. The Arc application must be running under your supervision tree.
 
+## Stream a list
+
+`assign_observable/6` replaces the whole list on every change. For a list that is long, or changes often, `stream_observable/6` keeps a [Phoenix stream](https://hexdocs.pm/phoenix_live_view/Phoenix.LiveView.html#stream/4) current instead, so the browser is sent only the items that changed.
+
+```elixir
+# Illustrative; `Activity.Queries.observe_activity/2` is any observable query that returns a list
+def mount(_params, _session, socket) do
+  {:ok, stream_observable(socket, :activity, Activity.Queries, :observe_activity, %{}, key: :sequence_number, insert_at: 0)}
+end
+```
+
+```heex
+<tbody id="activity" phx-update="stream">
+  <tr :for={{dom_id, entry} <- @streams.activity} id={dom_id}>...</tr>
+</tbody>
+```
+
+The first emission fills the stream. After that each change set adds the items that appeared (at `:insert_at`: `-1` appends, the default, and `0` puts them first), updates the items that changed in place, and removes the ones that went; nothing is sent when nothing changed. `@activity_result` holds the `Cratis.Arc.QueryResult` without its data, so a failed or denied query is still told apart from an empty one.
+
+| Option | Default | |
+| --- | --- | --- |
+| `:key` | the member named `id`, in any case | The identity of an item, by which items are matched. It makes the DOM id `"<stream>-<identity>"` |
+| `:dom_id` | | A function from an item to its DOM id, instead of the above |
+| `:insert_at` | `-1` | Where an added item goes |
+
+It does not know where the data comes from: a query that watches a MongoDB collection, a Chronicle read model or a `topics:` notification works the same. The whole result is sent again when it cannot be described as changes: the query failed, its items have no identity, or it asks for a sort or a page, because position matters. For a list whose order the query decides and that changes, use `assign_observable/6`. A query that returns one item is refused; a stream needs a list.
+
+The changes are what [delta transfer](queries.md#observable-queries) sends over a hub, from the same `Cratis.Arc.ChangeSet`.
+
 ## Run a command
 
 `execute/3` runs the full pipeline as the current caller and returns `{:ok, result}` or `{:error, result}`.
@@ -130,7 +159,7 @@ See [Testing](testing.md) for the options.
 
 ## Limits
 
-There is no stream helper yet: observable queries assign whole lists. The in-memory kernel used by `Cratis.Arc.Test` has no read-model query surface, so the list stays empty in such tests; see [Testing](testing.md#what-the-in-memory-kernel-cannot-do).
+`assign_observable/6` assigns whole lists; use `stream_observable/6` when only the changes should be sent. The in-memory kernel used by `Cratis.Arc.Test` has no read-model query surface, so the list stays empty in such tests; see [Testing](testing.md#what-the-in-memory-kernel-cannot-do).
 
 ## Next steps
 

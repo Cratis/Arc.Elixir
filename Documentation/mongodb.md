@@ -5,6 +5,45 @@ description: Store documents in MongoDB with tenant-aware databases, naming conv
 
 `cratis_arc_mongodb` gives an Arc application document storage with the conventions the rest of Arc expects, as the MongoDB package does on .NET. It does not need Chronicle.
 
+## Read your read models from MongoDB
+
+When Chronicle projects a read model into MongoDB, **read it from MongoDB**, not through the kernel's read-model service. That service answers by key or returns every instance; it has no filter, sort or page, and no change feed. The collection has all of them, and the package gives you the rest:
+
+| You need | You use |
+| --- | --- |
+| The documents of the tenant | `Cratis.Arc.MongoDB.find/3`, `all/2`, `find_by_id/2`: `{ctx, Document}` picks the tenant's database |
+| Filter, sort, page | `find/3` with `sort:`, `limit:`, `skip:`; `page/3` for a `Cratis.Arc.Page` sorted and paged in the database |
+| Changes in the browser | `observe ... watch: [Cratis.Arc.MongoDB.watch(Document)]`, over one change stream per database shared by every observer, and [`stream_observable/6`](live-view.md#stream-a-list) in a LiveView |
+| Several tenants | the tenant of the request is the database: `database` for the default tenant and `database+tenant` for a named one, which is the database Chronicle projects a tenant's read models into |
+| The collection the kernel writes | `collection:` on the document, the read model's id (the kernel names the collection after it): `use Cratis.Arc.MongoDB.Document, collection: "family-listing"` |
+
+A read model Chronicle projects is **written only by Chronicle**: read it here, change it with a command that appends an event. Commands that must see their own writes read the event stream, not the collection, because a projection is asynchronous.
+
+## What matches Arc on .NET
+
+The defaults are those of the .NET package, so a service in each language reads and writes the same documents:
+
+| | Arc on .NET | `cratis_arc_mongodb` |
+| --- | --- | --- |
+| Id | `Id` stored as `_id` | the `:id` field stored as `_id` |
+| Members | the naming policy: as defined (default) or camelCase | `:none` (default), `:camel_case`, `:snake_case` or a module |
+| Collections | the plural of the type name, in the policy's case (`pluralizeReadModels` is true) | the same: `Books`, `Families`, `ShipStatuses`; `pluralize: false` for the singular |
+| Guid | `GuidRepresentation.Standard`, binary subtype 4, also inside `object` | `:uuid` is binary subtype 4; a string is read too. Declare the type: a struct default cannot say it |
+| Dates | UTC `DateTime`; `DateOnly` at noon | `:datetime` in UTC to the millisecond, `:date` at noon |
+| Concepts | the primitive they wrap | the same, with no wrapper document |
+| Unknown members | ignored when reading (`IgnoreExtraElements`) | ignored; absent members take the struct's defaults |
+| Collections of items | never `null` when read | `{:list, type}` is never `nil` |
+| Default tenant | the bare database name, never a suffixed one | the same, and `Default`, `nil`, `""` and `[NotSet]` are all the default |
+| Connection | `IMongoDBClientFactory`, one shared client per server and identity | `{Cratis.Arc.MongoDB, application: App}` in the supervision tree: one pool per server and identity |
+| Resolution per tenant | `IMongoDatabaseNameResolver`, `IMongoServerResolver`, connection resolution | `DatabaseNameResolver`, `ServerResolver`, `connection_resolution:` |
+| Observation | `Observe` over a change stream shared per database | `Cratis.Arc.MongoDB.watch/1`, the same sharing |
+
+What it does not have is listed in [Limits and gaps](limits-and-gaps.md): convention packs and class maps, derived-type discriminators, named sinks, `TimeOnly`, `TimeSpan` and geo types, the legacy Guid representations, and OIDC tokens.
+
+### Where .NET injects, Elixir supervises
+
+There is no container. A service you would inject there is a process or a value you pass here: the client is `{Cratis.Arc.MongoDB, application: MyApp.Arc}` among the children, started after the Arc application; the options are `config :my_app, MyApp.Arc, mongodb: [...]` (read from the environment in `config/runtime.exs`); the strategies (database naming, server, connection) are modules you name in the options; and the scope of the request is the context you pass, `{ctx, Document}`. For a test, give the application a database of its own (`Cratis.Arc.MongoDB.Test.unique_database/1`).
+
 ```elixir
 {:cratis_arc_mongodb, "~> 0.0"}
 ```
@@ -35,7 +74,7 @@ Change streams, which [observation](#observe-a-collection) needs, require a repl
 | --- | --- | --- |
 | `server` | none, required | The connection string. Keep credentials out of source control |
 | `database` | none, required | The database of the default tenant |
-| `naming_policy` | `:none` | `:none`, `:camel_case`, `:snake_case` or a module implementing `Cratis.Arc.MongoDB.NamingPolicy` |
+| `naming_policy` | `:none` | `:none`, `:camel_case`, `:snake_case`, one of them with `pluralize: false`, or a module implementing `Cratis.Arc.MongoDB.NamingPolicy`. Collections are plural by default, as on .NET |
 | `direct_connection` | the connection string decides | Connect to the one server given instead of discovering the replica set |
 | `database_resolver` | the default naming | A module implementing `Cratis.Arc.MongoDB.DatabaseNameResolver` |
 | `server_resolver` | the configured `server` | A module implementing `Cratis.Arc.MongoDB.ServerResolver` |
@@ -54,7 +93,7 @@ A document is a struct. `use Cratis.Arc.MongoDB.Document` says more than the str
   defstruct id: "", name: "", created_at: ~U[1970-01-01 00:00:00Z]
 ```
 
-Without `types:`, a field is stored as its value is: `types:` is for what the struct's defaults cannot say, such as a UUID or a date. The generated TypeScript reads the same declared types, so a document used as the `model:` of a read model needs nothing more.
+Make an id with `Cratis.Arc.new_id/0` (random, UUID v4) or `Cratis.Arc.new_id(:v7)` (time-ordered, which sorts and keeps a collection's index compact); both are stored as a standard UUID. Without `types:`, a field is stored as its value is: `types:` is for what the struct's defaults cannot say, such as a UUID or a date. The generated TypeScript reads the same declared types, so a document used as the `model:` of a read model needs nothing more.
 
 | Type | Stored as |
 | --- | --- |
@@ -68,7 +107,7 @@ Without `types:`, a field is stored as its value is: `types:` is for what the st
 | a `Cratis.Chronicle.Concept` | the primitive it wraps |
 | a struct module | an embedded document |
 
-The `id` field is stored as `_id`. The naming policy names members and collections: with `:camel_case`, `display_name` is `displayName` and `Library.Books.Book` is the collection `book`; a document can name its own collection with `collection:`. Members the struct does not know are ignored when reading, and members missing from a document take the struct's defaults.
+The `id` field is stored as `_id`. The naming policy names members and collections: with `:camel_case`, `display_name` is `displayName` and `Library.Books.Book` is the collection `books`, in the plural as on .NET (`naming_policy: {:camel_case, pluralize: false}` for `book`); a document can name its own collection with `collection:`. Members the struct does not know are ignored when reading, and members missing from a document take the struct's defaults.
 
 ## Use a collection
 
@@ -140,7 +179,7 @@ A module implements `Cratis.Arc.MongoDB.ConnectionResolver` and answers `{:ok, %
 
 This query watches both the notes and the items, so it re-runs when either changes. Watch only the notes, as `observe_all` in the same module does, to re-run on notes alone.
 
-The query re-runs when the collection changes, with the tenant of each subscription, and the result is pushed over either hub. One database-level change stream is shared by every observer of a database, however many queries watch it; it reopens from its resume token after a failure, tells the observers to run again, and closes when the last observer is gone. A query can watch several collections, and a watch on a collection another query writes to is what lets one change update several lists. Observation says that a collection changed; the query decides what to send.
+The query re-runs when the collection changes, with the tenant of each subscription, and the result is pushed over either hub. One database-level change stream is shared by every observer of a database, however many queries watch it; it reopens from its resume token after a failure, tells the observers to run again, and closes when the last observer is gone. A query can watch several collections, and a watch on a collection another query writes to is what lets one change update several lists. Observation says that a collection changed; the query decides what to send. A [LiveView stream](live-view.md#stream-a-list) turns what the query returns into the changes the browser is sent.
 
 `Cratis.Arc.Watch` is the behaviour behind this: any module can be a source of changes for `watch:`.
 

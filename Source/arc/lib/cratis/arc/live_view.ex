@@ -67,14 +67,27 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
 
     ## Observable queries
 
-    `assign_observable/5` keeps an assign current. The subscription is a process that ends with the
+    `assign_observable/6` keeps an assign current. The subscription is a process that ends with the
     LiveView, and the application must be started (`MyApp.Arc` in your supervision tree).
+
+    `stream_observable/6` keeps a Phoenix stream current instead: after the first emission the browser
+    is sent only what was added, replaced and removed (`Cratis.Arc.ChangeSet`). Neither knows where a
+    query reads its data from; any source that re-runs the query works.
     """
 
     import Phoenix.Component, only: [assign: 3]
-    import Phoenix.LiveView, only: [attach_hook: 4, connected?: 1]
 
-    alias Cratis.Arc.{CommandResult, QueryResult, Subscription}
+    import Phoenix.LiveView,
+      only: [
+        attach_hook: 4,
+        connected?: 1,
+        stream: 4,
+        stream_configure: 3,
+        stream_delete: 3,
+        stream_insert: 4
+      ]
+
+    alias Cratis.Arc.{ChangeSet, CommandResult, QueryResult, Subscription}
     alias Cratis.Arc.LiveView.Form
 
     @doc false
@@ -155,6 +168,7 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
         |> assign(:arc_application, application)
         |> assign(:arc_principal_resolver, principal)
         |> assign(:arc_subscriptions, %{})
+        |> assign(:arc_streams, %{})
         |> assign(:arc_availability, 0)
         |> assign_request(application)
         |> attach_hook(:arc_query_results, :handle_info, &handle_info/2)
@@ -262,12 +276,24 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
 
     defp handle_info({:arc_query_result, key, %QueryResult{} = result}, socket)
          when is_atom(key) do
-      case Map.get(socket.assigns.arc_subscriptions, key) do
-        {_pid, many?} ->
+      case {Map.get(socket.assigns.arc_subscriptions, key),
+            Map.get(socket.assigns.arc_streams, key)} do
+        {{_pid, _many?}, %{}} ->
+          {:halt, snapshot_stream(socket, key, result)}
+
+        {{_pid, many?}, nil} ->
           {:halt, socket |> assign(key, data(result, many?)) |> assign(result_key(key), result)}
 
-        nil ->
+        {nil, _stream} ->
           {:cont, socket}
+      end
+    end
+
+    defp handle_info({:arc_query_changes, key, %ChangeSet{} = change_set}, socket)
+         when is_atom(key) do
+      case Map.get(socket.assigns.arc_streams, key) do
+        %{} = stream -> {:halt, apply_changes(socket, key, stream, change_set)}
+        nil -> {:cont, socket}
       end
     end
 
@@ -459,6 +485,137 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
       else
         assign_query(socket, key, read_model, query, args, opts)
       end
+    end
+
+    @doc """
+    Keeps a Phoenix stream current from an observable query, so the browser is sent only what changed.
+
+    It takes the arguments of `assign_observable/6` and puts the items in the stream `key`, which a
+    template renders from `@streams.key` with `phx-update="stream"`. The first emission, and any
+    emission that cannot be described as changes (see `Cratis.Arc.Subscription`), replaces the stream;
+    after that each change set adds, updates in place and removes the items that changed, and nothing
+    is sent when nothing did. The LiveView holds no copy of the list, and `@<key>_result` holds the
+    `Cratis.Arc.QueryResult` without its data.
+
+        socket |> stream_observable(:activity, Activity.Queries, :observe_activity, %{}, key: :sequence_number, insert_at: 0)
+
+        <tbody id="activity" phx-update="stream">
+          <tr :for={{id, entry} <- @streams.activity} id={id}>...</tr>
+        </tbody>
+
+    ## Options
+
+      * `:key` - the identity member of an item, by default the one named `id`. Items are matched by
+        it, and the DOM id of an item is `"<stream>-<identity>"`
+      * `:dom_id` - a function from an item to its DOM id, instead of the above
+      * `:insert_at` - where an added item goes: `-1` (default) appends, `0` puts it first, as the
+        newest of a feed
+
+    Every other option goes to the query, like `assign_observable/6`. A query that returns the same
+    items in a different order is not a change; one that is ordered by what the caller asks for
+    (`:sort_by`, `:page_size`) is sent whole each time. For a list whose order the query decides and
+    that changes, use `assign_observable/6`. The query must return a list. Before the socket connects
+    this is a one-shot read.
+    """
+    @spec stream_observable(
+            Phoenix.LiveView.Socket.t(),
+            atom(),
+            module(),
+            atom(),
+            map(),
+            keyword()
+          ) :: Phoenix.LiveView.Socket.t()
+    def stream_observable(socket, key, read_model, query, args \\ %{}, opts \\ []) do
+      {stream_opts, query_opts} = Keyword.split(opts, [:key, :dom_id, :insert_at])
+      descriptor = read_model.__arc__()
+      q = find_query!(descriptor, query)
+
+      unless q.many? do
+        raise ArgumentError,
+              "#{inspect(read_model)}.#{query} returns one item; a stream needs a query that returns a list"
+      end
+
+      identity = stream_opts[:key]
+
+      dom_id =
+        stream_opts[:dom_id] ||
+          (identity && fn item -> "#{key}-#{identity_value(item, identity)}" end)
+
+      socket = if dom_id, do: stream_configure(socket, key, dom_id: dom_id), else: socket
+      result = run_query(socket, descriptor, q, args, query_opts)
+      items = data(result, true)
+
+      socket =
+        socket |> stream(key, items, reset: true) |> assign(result_key(key), without_data(result))
+
+      if connected?(socket) do
+        raw = Map.new(args, fn {k, v} -> {Cratis.Arc.Naming.camel(k), v} end)
+
+        case Map.get(socket.assigns.arc_subscriptions, key) do
+          nil -> :ok
+          {pid, _many?} -> Subscription.stop(pid)
+        end
+
+        spec = %{
+          owner: self(),
+          id: key,
+          descriptor: descriptor,
+          query: q,
+          args: raw,
+          ctx: context(socket),
+          opts: query_opts,
+          transfer: :changes,
+          previous: if(QueryResult.success?(result), do: items),
+          key: identity
+        }
+
+        case Subscription.start(socket.assigns.arc_application, spec) do
+          {:ok, pid} ->
+            stream = %{insert_at: stream_opts[:insert_at] || -1}
+
+            socket
+            |> assign(
+              :arc_subscriptions,
+              Map.put(socket.assigns.arc_subscriptions, key, {pid, true})
+            )
+            |> assign(:arc_streams, Map.put(socket.assigns.arc_streams, key, stream))
+
+          {:error, reason} ->
+            raise "Arc could not subscribe to #{inspect(read_model)}.#{query}: #{inspect(reason)}. Is #{inspect(socket.assigns.arc_application)} started in the supervision tree?"
+        end
+      else
+        socket
+      end
+    end
+
+    defp identity_value(item, key), do: Map.fetch!(item, key)
+
+    defp without_data(%QueryResult{} = result), do: %{result | data: nil}
+
+    # A snapshot replaces the stream: the query failed, or its items cannot be matched, or it is ordered.
+    defp snapshot_stream(socket, key, result) do
+      socket
+      |> stream(key, data(result, true), reset: true)
+      |> assign(result_key(key), without_data(result))
+    end
+
+    defp apply_changes(socket, key, %{insert_at: insert_at}, %ChangeSet{} = change_set) do
+      socket = Enum.reduce(change_set.removed, socket, &stream_delete(&2, key, &1))
+      socket = Enum.reduce(change_set.replaced, socket, &stream_insert(&2, key, &1, []))
+      Enum.reduce(change_set.added, socket, &stream_insert(&2, key, &1, at: insert_at))
+    end
+
+    defp run_query(socket, descriptor, q, args, query_opts) do
+      {context_opts, pipeline_opts} = Keyword.split(query_opts, [:tenant])
+      raw = Map.new(args, fn {k, v} -> {Cratis.Arc.Naming.camel(k), v} end)
+
+      Cratis.Arc.Pipeline.execute_query(
+        descriptor,
+        q,
+        raw,
+        context(socket, context_opts),
+        pipeline_opts
+      )
     end
 
     defp find_query!(descriptor, name) do

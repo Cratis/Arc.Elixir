@@ -51,6 +51,51 @@ defmodule Cratis.Arc.MongoDB.ObservationTest do
     assert eventually_titles() == ["Emma"]
   end
 
+  # What a LiveView stream does, without the LiveView: a subscription that sends changes over a real change stream.
+  test "a subscription that sends changes tells what was added, replaced and removed", %{ctx: ctx} do
+    [{descriptor, query}] =
+      for d <- Cratis.Arc.Application.artifacts(MongoFixtures.App).read_models,
+          q <- d.queries,
+          q.name == :live_books,
+          do: {d, q}
+
+    spec = %{
+      owner: self(),
+      id: :live,
+      descriptor: descriptor,
+      query: query,
+      args: %{},
+      ctx: ctx,
+      opts: [],
+      transfer: :changes
+    }
+
+    {:ok, _pid} = Cratis.Arc.Subscription.start(MongoFixtures.App, spec)
+    assert_receive {:arc_query_result, :live, %{data: []}}, 5_000
+    Process.sleep(300)
+
+    Cratis.Arc.MongoDB.insert({ctx, Book}, %Book{id: @a, title: "Dune"})
+
+    assert_receive {:arc_query_changes, :live,
+                    %Cratis.Arc.ChangeSet{added: [%Book{title: "Dune"}]}},
+                   5_000
+
+    Cratis.Arc.MongoDB.update({ctx, Book}, @a, %{"$set" => %{title: "Dune Messiah"}})
+
+    assert_receive {:arc_query_changes, :live,
+                    %Cratis.Arc.ChangeSet{
+                      replaced: [%Book{title: "Dune Messiah"}],
+                      added: [],
+                      removed: []
+                    }},
+                   5_000
+
+    Cratis.Arc.MongoDB.delete({ctx, Book}, @a)
+
+    assert_receive {:arc_query_changes, :live, %Cratis.Arc.ChangeSet{removed: [%Book{id: @a}]}},
+                   5_000
+  end
+
   test "observers of a tenant hear their own database only", %{ctx: ctx} do
     acme = tenant("acme")
     globex = tenant("globex")

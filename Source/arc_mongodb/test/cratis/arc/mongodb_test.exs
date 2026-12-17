@@ -225,13 +225,18 @@ defmodule Cratis.Arc.MongoDBTest do
       {:ok, _} = Cratis.Arc.MongoDB.insert({ctx, MongoFixtures.Shelf}, shelf)
 
       conn = Cratis.Arc.MongoDB.Test.connect(url)
-      raw = Mongo.find_one(conn, "shelf", %{}, database: database)
+      raw = Mongo.find_one(conn, "shelves", %{}, database: database)
       assert raw["displayName"] == "D"
       assert Cratis.Arc.MongoDB.find_by_id({ctx, MongoFixtures.Shelf}, "s1") == shelf
     end
   end
 
   describe "configuration" do
+    @tag mongo_options: [naming_policy: {:camel_case, pluralize: false}]
+    test "collections can be named in the singular", %{ctx: ctx} do
+      assert {_database, "shelf"} = Cratis.Arc.MongoDB.locate({ctx, MongoFixtures.Shelf})
+    end
+
     test "an application without MongoDB options says so" do
       defmodule NoMongo do
         use Cratis.Arc.Application, otp_app: :cratis_arc_mongodb, artifacts: []

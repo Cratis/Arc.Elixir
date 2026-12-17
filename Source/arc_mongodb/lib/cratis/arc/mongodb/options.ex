@@ -23,8 +23,10 @@ defmodule Cratis.Arc.MongoDB.Options do
     * `:direct_connection` - connect to the one server given instead of discovering the replica
       set; when unset, the connection string decides. It does not turn a standalone server into a
       replica set, which change streams need
-    * `:naming_policy` - `:none` (default), `:camel_case`, `:snake_case` or a module, see
-      `Cratis.Arc.MongoDB.NamingPolicy`
+    * `:naming_policy` - `:none` (default), `:camel_case`, `:snake_case`, one of them with
+      `pluralize: false` (`{:camel_case, pluralize: false}`) or a module, see
+      `Cratis.Arc.MongoDB.NamingPolicy`. The defaults are those of Arc on .NET: members as defined and
+      collections in the plural
     * `:database_resolver` - a module implementing `Cratis.Arc.MongoDB.DatabaseNameResolver`
     * `:server_resolver` - a module implementing `Cratis.Arc.MongoDB.ServerResolver`
     * `:connection_resolution` - where to connect and who as, per tenant, see
