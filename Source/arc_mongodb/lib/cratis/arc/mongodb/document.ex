@@ -6,7 +6,8 @@ defmodule Cratis.Arc.MongoDB.Document do
   Declares how a struct is stored in MongoDB.
 
   A document is any struct, so a Chronicle read model or an Arc read model's struct can be stored
-  as it is. Use this module to say more than the struct's defaults can:
+  as it is. A Chronicle read model needs no declaration at all to be read: its field types come from its
+  `schema`, and its collection is the one the kernel materializes it into (its id). Use this module to say more than the struct's defaults can:
 
       defmodule Library.Books.Book do
         use Cratis.Arc.MongoDB.Document, collection: "books", types: [id: :uuid, published: :date]
@@ -16,7 +17,8 @@ defmodule Cratis.Arc.MongoDB.Document do
 
   ## Options
 
-    * `:collection` - the collection name; by default the naming policy's name for the module
+    * `:collection` - the collection name; by default a Chronicle read model's id (the container the kernel writes it
+      to), else the naming policy's name for the module
     * `:id` - the field stored as `_id`; default `:id`
     * `:types` - field type overrides, as for `Cratis.Arc.ReadModel`. Types come from the struct's
       defaults (`nil` and `""` are strings, `[]` a list of strings), so state `:uuid`, `:date`,

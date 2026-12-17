@@ -15,7 +15,7 @@ When Chronicle projects a read model into MongoDB, **read it from MongoDB**, not
 | Filter, sort, page | `find/3` with `sort:`, `limit:`, `skip:`; `page/3` for a `Cratis.Arc.Page` sorted and paged in the database |
 | Changes in the browser | `observe ... watch: [Cratis.Arc.MongoDB.watch(Document)]`, over one change stream per database shared by every observer, and [`stream_observable/6`](live-view.md#stream-a-list) in a LiveView |
 | Several tenants | the tenant of the request is the database: `database` for the default tenant and `database+tenant` for a named one, which is the database Chronicle projects a tenant's read models into |
-| The collection the kernel writes | `collection:` on the document, the read model's id (the kernel names the collection after it): `use Cratis.Arc.MongoDB.Document, collection: "family-listing"` |
+| The collection the kernel writes | Nothing to declare: the Chronicle read model module is the document. Its fields come from its `schema` and its collection is its id, which is what the kernel names the collection. Set `database:` to the event store name: the kernel materializes the default tenant into the bare event store name and a named tenant into `<event store>+<tenant>`, which is what Arc resolves |
 
 A read model Chronicle projects is **written only by Chronicle**: read it here, change it with a command that appends an event. Commands that must see their own writes read the event stream, not the collection, because a projection is asynchronous.
 

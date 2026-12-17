@@ -5,6 +5,7 @@
 ### Added
 
 - **LiveView streams from an observable query.** `Cratis.Arc.LiveView.stream_observable/6` keeps a Phoenix stream current: the first emission fills it and each change after that adds, updates in place and removes only the items that changed, and nothing is sent when nothing did. It names no store: `watch:` over MongoDB or Chronicle and `topics:` all drive it. A subscription sends changes with `transfer: :changes` (`{:arc_query_changes, id, change_set}`), and `Cratis.Arc.ChangeSet` is the one comparison the hubs and LiveView share.
+- **Read a Chronicle read model from MongoDB as it is.** In `cratis_arc_mongodb` a Chronicle read model module needs no `collection:`: its collection is its id, the container the kernel materializes it into, and its field types come from its `schema`.
 - **`Cratis.Arc.new_id(:v7)`.** A time-ordered UUID, as `Guid.CreateVersion7()` on .NET; `:v4` stays the default.
 - **Schedule an event with an append.** A command returns `Cratis.Arc.Schedule.append/3,4` beside its events, and Arc sends them in one append that Chronicle commits in one transaction, so a fact and the moment it ends are recorded together or not at all. Needs `cratis_chronicle` 5.6 and Chronicle 19.245.0.
 - **Roles as modules.** `use Cratis.Arc.Role` declares a role as a module, which `authorize roles: [...]` takes beside role names, and `GET /.cratis/authorization` answers the declared roles and what every command and query requires, in the shape of Arc on .NET. The `roles:` option declares a role without a module.

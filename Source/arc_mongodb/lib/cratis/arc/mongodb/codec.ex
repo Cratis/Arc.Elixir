@@ -47,10 +47,22 @@ defmodule Cratis.Arc.MongoDB.Codec do
     end
   end
 
-  @doc "The collection name of a document module under a naming policy."
+  @doc """
+  The collection name of a document module: the one it declares (`collection:`), else, for a Chronicle read
+  model, the container the kernel materializes it into (its id), else the naming policy's name for the module.
+  """
   @spec collection_name(module(), module()) :: String.t()
   def collection_name(module, policy) do
-    Document.options(module).collection || policy.collection_name(module)
+    Document.options(module).collection || read_model_container(module) ||
+      policy.collection_name(module)
+  end
+
+  # What the kernel names the collection of a read model it materializes: the id of the read model.
+  defp read_model_container(module) do
+    Code.ensure_loaded?(module)
+
+    if function_exported?(module, :__chronicle_read_model__, 1),
+      do: module.__chronicle_read_model__(:id)
   end
 
   @doc "Converts a struct to the document to store."
