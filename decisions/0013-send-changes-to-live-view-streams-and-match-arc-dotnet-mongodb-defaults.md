@@ -42,7 +42,7 @@ An application that reads its own documents from MongoDB (the recommended way, s
 
 ## Timeline and scope
 
-Arc for Elixir 2.11 and `cratis_arc_mongodb` 0.0.2.
+Arc for Elixir 2.11, and `cratis_arc_mongodb` 2.11, which is published from 2.11 on at the version of `cratis_arc`.
 
 ## Verification
 
