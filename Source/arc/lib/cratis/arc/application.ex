@@ -80,7 +80,7 @@ defmodule Cratis.Arc.Application do
     * `:switching` - what callers may switch, see `Cratis.Arc.Switching`: `allow_tenant_switching`,
       `allow_rehearsal_switching` and `policy`
     * `:development_host` - whether this is a development host, where a rehearsal and availability overrides
-      are accepted as sent: `:auto` (default; under Mix in `:dev`), `true` or `false`
+      are accepted as sent; default `false`. Opt in with `development_host: true` in `config/dev.exs`
     * `:rehearsal_configuration` - the configuration keys of the OTP application that integrations read per
       rehearsal, reported at startup when a rehearsal has none of its own, see
       `Cratis.Arc.Rehearsals.Configuration`; default `[]`
@@ -148,13 +148,23 @@ defmodule Cratis.Arc.Application do
       ],
       rehearsals: [],
       switching: [],
-      development_host: :auto,
+      development_host: false,
       rehearsal_configuration: [],
       audit: Cratis.Arc.Audit.Logging,
       expose_exceptions: false
     ]
     |> Keyword.merge(compile_opts)
     |> Keyword.merge(runtime)
+    |> validate_development_host!()
+  end
+
+  defp validate_development_host!(config) do
+    if config[:development_host] == :auto do
+      raise ArgumentError,
+            "development_host: :auto is no longer supported. Set development_host: true in config/dev.exs to opt in."
+    end
+
+    config
   end
 
   @doc """
@@ -341,6 +351,8 @@ defmodule Cratis.Arc.Application do
     @moduledoc false
     use Elixir.Supervisor
 
+    require Logger
+
     def start_link(app, _init_arg),
       do: Elixir.Supervisor.start_link(__MODULE__, app, name: Module.concat(app, Supervisor))
 
@@ -362,6 +374,13 @@ defmodule Cratis.Arc.Application do
     @impl true
     def init(app) do
       Cratis.Arc.Application.refresh(app)
+
+      if Cratis.Arc.Rehearsals.development?(app) do
+        Logger.warning(
+          "#{inspect(app)} is running with development_host: true; rehearsals and availability overrides are accepted as sent."
+        )
+      end
+
       Cratis.Arc.Rehearsals.Configuration.report(app)
 
       children = [

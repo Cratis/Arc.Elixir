@@ -278,6 +278,35 @@ defmodule Cratis.Arc.RehearsalsTest do
     end
   end
 
+  describe "configuring a development host" do
+    test "the removed automatic mode points to the explicit opt-in" do
+      Application.put_env(:cratis_arc, @app, development_host: :auto)
+
+      assert_raise ArgumentError, ~r/development_host: true.*config\/dev\.exs/, fn ->
+        @app.config()
+      end
+    end
+
+    for {enabled, warning_count} <- [{false, 0}, {true, 1}] do
+      test "development_host: #{enabled} logs #{warning_count} development warnings at startup" do
+        startup_log =
+          logged(:warning, fn -> start(development_host: unquote(enabled)) end,
+            format: "[$level] $message\n"
+          )
+
+        assert length(Regex.scan(~r/\[warning\].*development_host: true/, startup_log)) ==
+                 unquote(warning_count)
+
+        request_log =
+          logged(:warning, fn ->
+            assert {200, _} = me_conn() |> as(visitor()) |> me()
+          end)
+
+        refute request_log =~ "development_host: true"
+      end
+    end
+  end
+
   describe "on a development host" do
     setup do: start(development_host: true)
 
@@ -363,6 +392,17 @@ defmodule Cratis.Arc.RehearsalsTest do
     defp refusal(conn), do: {conn.status, Jason.decode!(conn.resp_body)["refusal"]}
 
     defp admin(principal), do: Memory.grant({:user, principal.id}, "Admin")
+
+    test "Mix dev does not allow rehearsal switching without an explicit opt-in" do
+      previous = Mix.env()
+      on_exit(fn -> Mix.env(previous) end)
+      Mix.env(:dev)
+
+      start([])
+
+      assert me_conn() |> as(tester()) |> in_rehearsal("Demo") |> call() |> refusal() ==
+               {403, "switching-not-allowed"}
+    end
 
     test "a rehearsal is refused while switching is not allowed" do
       start(development_host: false)
