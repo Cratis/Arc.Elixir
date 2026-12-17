@@ -342,15 +342,11 @@ defmodule Cratis.Arc.Rehearsals do
 
   @doc """
   Whether the application runs on a development host, where rehearsals and overrides are accepted as sent and
-  user switching is possible. The `:development_host` option decides: `:auto` (default) under Mix in `:dev`,
-  `true` or `false` outright. A release is never a development host unless told so.
+  user switching is possible. This requires `development_host: true`, regardless of the Mix environment.
   """
   @spec development?(module()) :: boolean()
   def development?(app) do
-    case Keyword.get(Cratis.Arc.Application.state(app).config, :development_host, :auto) do
-      :auto -> Code.ensure_loaded?(Mix) and function_exported?(Mix, :env, 0) and Mix.env() == :dev
-      value -> value == true
-    end
+    Cratis.Arc.Application.state(app).config[:development_host] == true
   end
 end
 

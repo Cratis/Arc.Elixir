@@ -93,6 +93,8 @@ The `127.0.0.1:` prefixes keep both ports on your machine: the development kerne
 
 [Get started](Documentation/get-started.md) builds an authors feature end to end: events, a command, a query, the HTTP API, a LiveView page and a test.
 
+To accept [rehearsals and availability overrides](Documentation/rehearsals.md) as sent during local development, set `development_host: true` on your Arc application in `config/dev.exs`. The Mix `:dev` environment does not enable this mode on its own.
+
 ## Documentation
 
 - [How Arc works](Documentation/concepts.md)

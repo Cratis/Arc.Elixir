@@ -86,7 +86,14 @@ A request that asks for a rehearsal it may not use is refused with `403`, a JSON
 | `undeclared` | The application declares no such rehearsal, or the header names no possible rehearsal | |
 | `not-proven` | Behind AuthProxy, no v3 forwarded identity proof covers the header | |
 
-A development host is decided by `development_host:`, `:auto` by default, which is a development host under Mix in `:dev` and never in a release. Set it to `true` or `false` to decide outright.
+Development-host mode is off by default, even under Mix in `:dev`. Opt in for local development:
+
+```elixir
+# config/dev.exs
+config :my_app, MyApp.Arc, development_host: true
+```
+
+Arc logs a startup warning when this setting is enabled because rehearsals and availability overrides are accepted as sent. If your app relied on Mix `:dev` to enable this mode, add the setting above. Remove any explicit `:auto` value; Arc rejects it.
 
 Code reads the rehearsal from the context:
 

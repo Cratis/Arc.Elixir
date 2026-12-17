@@ -25,7 +25,7 @@ Run the application and open `/.cratis/event-model/`. Arc serves it from `Cratis
 plug Cratis.Arc.Plug, application: MyApp.Arc
 ```
 
-The explorer is served in development. Elsewhere set `event_model: true` on the Arc application. It reveals the whole application model, so who may read it follows the `introspection` option of the application: `:authenticated` by default, `:anonymous`, or `false` to remove it.
+The explorer is off by default, whatever the Mix environment. Serve it with `event_model: true` on the Arc application, for example in `config/dev.exs`. It reveals the whole application model, so who may read it follows the `introspection` option of the application: `:authenticated` by default, `:anonymous`, or `false` to remove it.
 
 ## What it shows
 
