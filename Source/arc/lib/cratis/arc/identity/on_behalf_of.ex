@@ -225,7 +225,7 @@ defmodule Cratis.Arc.Identity.OnBehalfOf do
       header["alg"] != "RS256" ->
         {:error, failure(:unsupported_algorithm)}
 
-      not is_binary(header["kid"]) or header["kid"] == "" or not Map.has_key?(keys, header["kid"]) ->
+      not known_key?(header["kid"], keys) ->
         {:error, failure(:unknown_signing_key)}
 
       :public_key.verify(signed, :sha256, signature, Map.fetch!(keys, header["kid"])) ->
@@ -235,6 +235,9 @@ defmodule Cratis.Arc.Identity.OnBehalfOf do
         {:error, failure(:invalid_signature)}
     end
   end
+
+  defp known_key?(kid, keys) when is_binary(kid) and kid != "", do: Map.has_key?(keys, kid)
+  defp known_key?(_kid, _keys), do: false
 
   defp verify_claims(payload, options, skew, now) do
     service = options[:service]
@@ -278,10 +281,13 @@ defmodule Cratis.Arc.Identity.OnBehalfOf do
     exp = time(payload["exp"])
 
     cond do
-      is_nil(nbf) or is_nil(exp) ->
+      is_nil(nbf) ->
         {:error, failure(:missing_lifetime)}
 
-      exp - min(time(payload["iat"]) || nbf, nbf) > @max_lifetime ->
+      is_nil(exp) ->
+        {:error, failure(:missing_lifetime)}
+
+      exp - min(issued_at(payload, nbf), nbf) > @max_lifetime ->
         {:error, failure(:lifetime_too_long)}
 
       now + skew < nbf ->
@@ -294,6 +300,8 @@ defmodule Cratis.Arc.Identity.OnBehalfOf do
         {:ok, nbf, exp}
     end
   end
+
+  defp issued_at(payload, nbf), do: time(payload["iat"]) || nbf
 
   defp time(value) when is_number(value) and value >= 0, do: floor(value)
   defp time(_), do: nil
