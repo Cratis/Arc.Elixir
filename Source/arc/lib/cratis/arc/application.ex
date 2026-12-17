@@ -56,7 +56,7 @@ defmodule Cratis.Arc.Application do
       `/.cratis/identity-details/schema`, `/.cratis/users`, `/.cratis/tenants`): `:authenticated`
       (default), `:anonymous` or `false` to remove them. `/.cratis/me` is not affected
     * `:event_model` - serve the event model explorer at `/.cratis/event-model`, see `Cratis.Arc.EventModel`:
-      `:auto` (default; development only), `true` or `false`. `:event_model_apps` lists further OTP
+      default `false`; opt in with `event_model: true` in `config/dev.exs`. `:event_model_apps` lists further OTP
       applications whose embedded event models it shows
     * `:localization` - opt-in UI language policy; see `Cratis.Arc.Localization`
     * `:message_catalogs` - application message catalogs registered together at initialization
@@ -134,7 +134,7 @@ defmodule Cratis.Arc.Application do
       correlation_header: "x-correlation-id",
       max_body_bytes: 1_000_000,
       introspection: :authenticated,
-      event_model: :auto,
+      event_model: false,
       event_model_apps: [],
       trust_forwarded_identity_headers: false,
       forwarded_identity: [enabled: false, audience: "", keys: []],
@@ -155,13 +155,14 @@ defmodule Cratis.Arc.Application do
     ]
     |> Keyword.merge(compile_opts)
     |> Keyword.merge(runtime)
-    |> validate_development_host!()
+    |> validate_opt_in!(:development_host)
+    |> validate_opt_in!(:event_model)
   end
 
-  defp validate_development_host!(config) do
-    if config[:development_host] == :auto do
+  defp validate_opt_in!(config, option) do
+    if config[option] == :auto do
       raise ArgumentError,
-            "development_host: :auto is no longer supported. Set development_host: true in config/dev.exs to opt in."
+            "#{option}: :auto is no longer supported. Set #{option}: true in config/dev.exs to opt in."
     end
 
     config

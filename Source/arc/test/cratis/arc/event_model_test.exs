@@ -232,12 +232,27 @@ defmodule Cratis.Arc.EventModelTest do
       refute get_path("/.cratis/event-model/hierarchy").halted
     end
 
-    test "are not served unless switched on, outside development" do
+    test "are not served unless switched on" do
       configure(introspection: :anonymous)
       refute get_path("/.cratis/event-model/hierarchy").halted
 
       configure(introspection: :anonymous, event_model: false)
       refute get_path("/.cratis/event-model/hierarchy").halted
+    end
+
+    test "are not served under Mix dev without an explicit opt-in" do
+      previous = Mix.env()
+      on_exit(fn -> Mix.env(previous) end)
+      Mix.env(:dev)
+
+      configure(introspection: :anonymous)
+      refute get_path("/.cratis/event-model/hierarchy").halted
+    end
+
+    test "the removed automatic mode points to the explicit opt-in" do
+      assert_raise ArgumentError, ~r/event_model: true.*config\/dev\.exs/, fn ->
+        configure(introspection: :anonymous, event_model: :auto)
+      end
     end
   end
 end

@@ -22,19 +22,8 @@ defmodule Cratis.Arc.Plug.EventModel do
     end
   end
 
-  # `:auto` serves under Mix (development) and not from a release; the explorer shows the whole model.
-  defp enabled?(config) do
-    case {config[:introspection], Keyword.get(config, :event_model, :auto)} do
-      {false, _} ->
-        false
-
-      {_, :auto} ->
-        Code.ensure_loaded?(Mix) and function_exported?(Mix, :env, 0) and Mix.env() == :dev
-
-      {_, value} ->
-        value == true
-    end
-  end
+  # Served only with `event_model: true`, whatever the Mix environment; the explorer shows the whole model.
+  defp enabled?(config), do: config[:introspection] != false and config[:event_model] == true
 
   defp serve(conn, app, state, rest) do
     case Request.build(conn, app) do

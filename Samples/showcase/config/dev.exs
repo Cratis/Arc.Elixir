@@ -3,4 +3,4 @@
 
 import Config
 
-config :showcase, Samples.Arc, development_host: true
+config :showcase, Samples.Arc, development_host: true, event_model: true

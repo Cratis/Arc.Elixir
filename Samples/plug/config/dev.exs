@@ -3,4 +3,4 @@
 
 import Config
 
-config :counters, Counters.Arc, development_host: true
+config :counters, Counters.Arc, development_host: true, event_model: true
