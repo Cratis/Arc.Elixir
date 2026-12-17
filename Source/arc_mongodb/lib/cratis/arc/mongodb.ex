@@ -126,6 +126,7 @@ defmodule Cratis.Arc.MongoDB do
           name: Codec.collection_name(document, options.naming_policy),
           document: document,
           policy: options.naming_policy,
+          collation: options.collation,
           overlay: Overlay.of(ctx)
         }
 
@@ -170,6 +171,8 @@ defmodule Cratis.Arc.MongoDB do
 
     * `:sort` - `[title: :asc, published: :desc]`
     * `:limit`, `:skip`
+    * `:collation` - a MongoDB collation for this call, instead of the `:collation` of the application's
+      options (`nil` is MongoDB's binary comparison)
   """
   @spec find(scope(), map() | keyword() | nil, keyword()) :: [struct()]
   def find(scope, filter \\ %{}, opts \\ []) do
@@ -184,6 +187,7 @@ defmodule Cratis.Arc.MongoDB do
   defp find_in(c, query, opts) do
     driver_opts =
       [database: c.database]
+      |> put_if(:collation, collation(c, opts))
       |> put_if(:sort, Codec.sort(c.document, opts[:sort], c.policy))
       |> put_if(:limit, opts[:limit])
       |> put_if(:skip, opts[:skip])
@@ -201,12 +205,16 @@ defmodule Cratis.Arc.MongoDB do
       |> append_if(opts[:limit], &%{"$limit" => &1})
 
     c
-    |> overlaid(stages)
+    |> overlaid(stages, collation(c, opts))
     |> Enum.map(&Codec.from_document(&1, c.document, c.policy))
   end
 
+  # The collation of a call: its own `:collation` (even `nil`), else the application's.
+  defp collation(c, opts),
+    do: if(Keyword.has_key?(opts, :collation), do: opts[:collation], else: c.collation)
+
   # An aggregation over the overlay of a collection: its stages, then `stages`.
-  defp overlaid(c, stages) do
+  defp overlaid(c, stages, collation) do
     options = Cratis.Arc.MongoDB.Options.fetch!(c.app)
     removed = Enum.map(c.overlay, &Overlay.ids(c, options.tombstones.removed(c, &1)))
 
@@ -214,7 +222,7 @@ defmodule Cratis.Arc.MongoDB do
            c.topology,
            c.name,
            Overlay.stages(c.name, c.overlay, removed) ++ stages,
-           database: c.database
+           put_if([database: c.database], :collation, collation)
          ) do
       {:error, error} -> raise error
       cursor -> Enum.to_list(cursor)
@@ -277,23 +285,28 @@ defmodule Cratis.Arc.MongoDB do
   end
 
   @doc "How many documents match `filter`."
-  @spec count(scope(), map() | keyword() | nil) :: non_neg_integer()
-  def count(scope, filter \\ %{}) do
+  @spec count(scope(), map() | keyword() | nil, keyword()) :: non_neg_integer()
+  def count(scope, filter \\ %{}, opts \\ []) do
     c = resolve(scope)
     query = Codec.filter(c.document, filter, c.policy)
 
     if c.overlay == [] do
-      count_in(c, query)
+      count_in(c, query, collation(c, opts))
     else
-      case overlaid(c, [%{"$match" => query}, %{"$count" => "count"}]) do
+      case overlaid(c, [%{"$match" => query}, %{"$count" => "count"}], collation(c, opts)) do
         [%{"count" => count}] -> count
         [] -> 0
       end
     end
   end
 
-  defp count_in(c, query) do
-    case Mongo.count_documents(c.topology, c.name, query, database: c.database) do
+  defp count_in(c, query, collation) do
+    case Mongo.count_documents(
+           c.topology,
+           c.name,
+           query,
+           put_if([database: c.database], :collation, collation)
+         ) do
       {:ok, count} -> count
       {:error, error} -> raise error
     end
@@ -314,6 +327,7 @@ defmodule Cratis.Arc.MongoDB do
 
     * `:sort` - the order when the caller asked for none
     * `:page`, `:page_size` - override what the caller asked for
+    * `:collation` - as for `find/3`
   """
   @spec page(scope(), map() | keyword() | nil, keyword()) :: Cratis.Arc.Page.t()
   def page(scope, filter \\ %{}, opts \\ []) do
@@ -321,14 +335,19 @@ defmodule Cratis.Arc.MongoDB do
     asked = ask(scope)
     page = opts[:page] || asked[:page] || 0
     size = opts[:page_size] || asked[:page_size] || 0
-    total = count(c, filter)
+    total = count(c, filter, Keyword.take(opts, [:collation]))
 
     sort = requested_sort(c, asked) || opts[:sort]
 
     items =
       if size > 0,
-        do: find(c, filter, sort: sort, skip: page * size, limit: size),
-        else: find(c, filter, sort: sort)
+        do:
+          find(
+            c,
+            filter,
+            [sort: sort, skip: page * size, limit: size] ++ Keyword.take(opts, [:collation])
+          ),
+        else: find(c, filter, [sort: sort] ++ Keyword.take(opts, [:collation]))
 
     %Cratis.Arc.Page{items: items, total: total, page: page, size: size}
   end
@@ -473,7 +492,8 @@ defmodule Cratis.Arc.MongoDB do
 
       Cratis.Arc.MongoDB.create_index({ctx, Author}, [name: :asc], unique: true)
 
-  Indexes are per database, so create them for every tenant that needs them. Use
+  An index gets the application's collation, so the filters and sorts that use it are served by it
+  (`collation: nil` makes a binary one). Indexes are per database, so create them for every tenant that needs them. Use
   `purpose: :schema` on the collection when the connection resolvers hand out a more privileged
   identity for schema changes.
   """
@@ -485,6 +505,7 @@ defmodule Cratis.Arc.MongoDB do
     index =
       [key: sort, name: opts[:name] || index_name(sort), unique: opts[:unique] || false]
       |> put_if(:sparse, opts[:sparse])
+      |> put_if(:collation, collation(c, opts))
 
     case Mongo.create_indexes(c.topology, c.name, [index], database: c.database) do
       :ok -> :ok

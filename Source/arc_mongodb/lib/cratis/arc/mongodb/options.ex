@@ -32,6 +32,12 @@ defmodule Cratis.Arc.MongoDB.Options do
     * `:connection_resolution` - where to connect and who as, per tenant, see
       `Cratis.Arc.MongoDB.ConnectionResolver`: `connection: resolver`, `identity: resolver` and
       `cache_duration:` in seconds (default `300`)
+    * `:collation` - how MongoDB compares strings when it filters, sorts and indexes: a MongoDB collation
+      document, `[locale: "en", strength: 2]` by default, which ignores case, so a list sorted by name reads
+      "apple, Banana" and not "Banana, apple". It is the collation of MongoDB itself, with every field it has
+      (`numericOrdering: true`, `locale: "nb"`, ...), passed to the driver as given. `nil` is MongoDB's own
+      binary comparison. A call overrides it with `collation:` (see `Cratis.Arc.MongoDB.find/3`); a lookup of
+      one document by its id never uses it, so the `_id` index serves it
     * `:pool_size` - connections per server and identity; default `5`
     * `:tombstones` - where the read models a rehearsal or branch removed are recorded, a module implementing
       `Cratis.Arc.MongoDB.Tombstones`; default `Cratis.Arc.MongoDB.Tombstones.Chronicle`
@@ -47,6 +53,7 @@ defmodule Cratis.Arc.MongoDB.Options do
             server_resolver: Cratis.Arc.MongoDB.ServerResolver.Default,
             connection_resolver: [connection: :default, identity: :default],
             cache_duration: 300,
+            collation: %{locale: "en", strength: 2},
             pool_size: 5,
             tombstones: Cratis.Arc.MongoDB.Tombstones.Chronicle
 
@@ -103,8 +110,20 @@ defmodule Cratis.Arc.MongoDB.Options do
         identity: Keyword.get(resolution, :identity, :default)
       ],
       cache_duration: Keyword.get(resolution, :cache_duration, 300),
+      collation: collation(raw),
       pool_size: raw[:pool_size] || 5,
       tombstones: raw[:tombstones] || Cratis.Arc.MongoDB.Tombstones.Chronicle
     }
+  end
+
+  @doc false
+  # Unset is the default; `nil` turns it off; a keyword or map is a MongoDB collation, with the keys the server knows.
+  @spec collation(keyword()) :: map() | nil
+  def collation(raw) do
+    case Keyword.fetch(raw, :collation) do
+      :error -> %__MODULE__{}.collation
+      {:ok, nil} -> nil
+      {:ok, collation} -> Map.new(collation)
+    end
   end
 end
