@@ -44,9 +44,11 @@ authorize roles: [MyApp.Roles.Maintainer, MyApp.Roles.Reader]
 
 `name:` pins the name when it must differ from the module, which is what to do when the role already exists as a claim. `carries:` lists the roles a holder also holds, as modules or as names for roles that are not modules of this application, such as the roles of Cratis Identity. `operator_only: true` says that only the operator may assign the role. `authorize roles:` takes role modules and names alike, so existing declarations keep working.
 
+A role for the organization that owns the solution, such as its support staff, is a system owner role: `use Cratis.Arc.SystemOwnerRole` instead of `use Cratis.Arc.Role`, or `system_owner: true` in the `roles:` option. It is surfaced and assignable only in the system owner tenant, and a holder there holds it in every tenant they enter. It is not `operator_only`, which says who may assign a role rather than where.
+
 Arc finds role modules where it finds commands and read models. A role without a module is declared with the application's `roles:` option: `roles: [[name: "Support", description: "Helps customers", carries: [MyApp.Roles.Reader]]]`. Declaring a role grants it to nobody and changes no check.
 
-`GET /.cratis/authorization` answers the declared roles, ordered by name, with their `description`, `carries` and `operatorOnly`, and the `roles`, `policies` and `allowsAnonymous` of every command and query, in the shape of Arc on .NET. A role that an operation names without a declaration is in it with an empty description. A role declared twice with different content, one that carries itself and one with a blank name raise.
+`GET /.cratis/authorization` answers the declared roles, ordered by name, with their `description`, `carries`, `operatorOnly` and `systemOwner`, and the `roles`, `policies` and `allowsAnonymous` of every command and query, in the shape of Arc on .NET. A role that an operation names without a declaration is in it with an empty description. A role declared twice with different content, one that carries itself and one with a blank name raise.
 
 ## Policies
 

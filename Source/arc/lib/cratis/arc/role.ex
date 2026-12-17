@@ -29,6 +29,11 @@ defmodule Cratis.Arc.Role do
   another. `:carries` lists the roles a holder also holds, role modules or names (for a role that is not a module of this
   application, such as a role of Cratis Identity), and `:operator_only` says that only the operator may assign the role.
 
+  A role for the organization that owns the solution, such as its support staff, is a system owner role: `use
+  Cratis.Arc.SystemOwnerRole` instead of `use Cratis.Arc.Role`, or `system_owner: true`. It is surfaced and assignable only
+  in the system owner tenant, and a holder there holds it in every tenant they enter. It is not `:operator_only`, which says
+  who may assign a role rather than where.
+
   Arc finds role modules where it finds commands and read models (the `:otp_app` it scans, or the `:artifacts` it is given) and
   lists them in the authorization manifest, `GET /.cratis/authorization`, whether or not an operation requires them.
   `authorize roles: [...]` takes role modules and names alike, so existing declarations keep working. A role without a
@@ -40,7 +45,8 @@ defmodule Cratis.Arc.Role do
           name: String.t(),
           description: String.t(),
           carries: [String.t()],
-          operator_only: boolean()
+          operator_only: boolean(),
+          system_owner: boolean()
         }
 
   @doc false
@@ -89,7 +95,7 @@ defmodule Cratis.Arc.Role do
   end
 
   @doc """
-  What a role module, or a keyword list of `:name`, `:description`, `:carries` and `:operator_only`, declares.
+  What a role module, or a keyword list of `:name`, `:description`, `:carries`, `:operator_only` and `:system_owner`, declares.
   """
   @spec declaration(module() | keyword()) :: declaration()
   def declaration(role) when is_atom(role) do
@@ -102,7 +108,8 @@ defmodule Cratis.Arc.Role do
       name: Keyword.fetch!(opts, :name),
       description: Keyword.get(opts, :description) || "",
       carries: opts |> Keyword.get(:carries, []) |> List.wrap() |> Enum.map(&name/1),
-      operator_only: Keyword.get(opts, :operator_only, false)
+      operator_only: Keyword.get(opts, :operator_only, false),
+      system_owner: Keyword.get(opts, :system_owner, false)
     }
   end
 

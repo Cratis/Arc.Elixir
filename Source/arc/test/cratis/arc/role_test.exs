@@ -31,8 +31,14 @@ defmodule Cratis.Arc.RoleTest do
                name: "workspace-maintainer",
                description: "Runs the workspace.",
                carries: ["Reader", "cratis-identity:access-administrator"],
-               operator_only: true
+               operator_only: true,
+               system_owner: false
              }
+    end
+
+    test "a system owner role says so, and no other role does" do
+      assert Role.declaration(ArcRoles.Staff).system_owner
+      refute Role.declaration(ArcRoles.Reader).system_owner
     end
 
     test "is refused when it is not a role" do
@@ -56,6 +62,7 @@ defmodule Cratis.Arc.RoleTest do
       assert Enum.map(manifest["roles"], & &1["name"]) == [
                "Auditor",
                "Reader",
+               "Staff",
                "Support",
                "workspace-maintainer"
              ]
@@ -63,11 +70,15 @@ defmodule Cratis.Arc.RoleTest do
       assert %{"description" => "", "carries" => [], "operatorOnly" => false} =
                Enum.at(manifest["roles"], 0)
 
-      assert Enum.at(manifest["roles"], 3) == %{
+      assert Enum.at(manifest["roles"], 2)["systemOwner"] == true
+      assert Enum.at(manifest["roles"], 1)["systemOwner"] == false
+
+      assert Enum.at(manifest["roles"], 4) == %{
                "name" => "workspace-maintainer",
                "description" => "Runs the workspace.",
                "carries" => ["Reader", "cratis-identity:access-administrator"],
-               "operatorOnly" => true
+               "operatorOnly" => true,
+               "systemOwner" => false
              }
     end
 
