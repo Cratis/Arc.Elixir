@@ -202,12 +202,16 @@ defmodule Cratis.Arc.MongoDB do
       [%{"$match" => query}]
       |> append_if(Codec.sort(c.document, opts[:sort], c.policy), &%{"$sort" => &1})
       |> append_if(opts[:skip], &%{"$skip" => &1})
-      |> append_if(opts[:limit], &%{"$limit" => &1})
+      |> append_if(overlay_limit(opts[:limit]), &%{"$limit" => &1})
 
     c
     |> overlaid(stages, collation(c, opts))
     |> Enum.map(&Codec.from_document(&1, c.document, c.policy))
   end
+
+  defp overlay_limit(0), do: nil
+  defp overlay_limit(limit) when is_integer(limit), do: abs(limit)
+  defp overlay_limit(limit), do: limit
 
   # The collation of a call: its own `:collation` (even `nil`), else the application's.
   defp collation(c, opts),
