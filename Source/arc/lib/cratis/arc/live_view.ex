@@ -424,16 +424,13 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
     @spec assign_query(Phoenix.LiveView.Socket.t(), atom(), module(), atom(), map(), keyword()) ::
             Phoenix.LiveView.Socket.t()
     def assign_query(socket, key, read_model, query, args \\ %{}, opts \\ []) do
-      {context_opts, query_opts} = Keyword.split(opts, [:tenant])
-      ctx = context(socket, context_opts)
+      {ctx, query_opts} = query_context(socket, opts)
       descriptor = read_model.__arc__()
       q = find_query!(descriptor, query)
       raw = Map.new(args, fn {k, v} -> {Cratis.Arc.Naming.camel(k), v} end)
       result = Cratis.Arc.Pipeline.execute_query(descriptor, q, raw, ctx, query_opts)
 
-      socket
-      |> assign(key, data(result, q.many?))
-      |> assign(result_key(key), result)
+      assign_query_result(socket, key, result, q.many?)
     end
 
     @doc """
@@ -455,6 +452,7 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
         descriptor = read_model.__arc__()
         q = find_query!(descriptor, query)
         raw = Map.new(args, fn {k, v} -> {Cratis.Arc.Naming.camel(k), v} end)
+        {ctx, query_opts} = query_context(socket, opts)
 
         case Map.get(socket.assigns.arc_subscriptions, key) do
           nil -> :ok
@@ -467,17 +465,18 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
           descriptor: descriptor,
           query: q,
           args: raw,
-          ctx: context(socket),
-          opts: opts
+          ctx: ctx,
+          opts: query_opts
         }
 
         case Subscription.start(socket.assigns.arc_application, spec) do
           {:ok, pid} ->
             subscriptions = Map.put(socket.assigns.arc_subscriptions, key, {pid, q.many?})
+            result = Cratis.Arc.Pipeline.execute_query(descriptor, q, raw, ctx, query_opts)
 
             socket
             |> assign(:arc_subscriptions, subscriptions)
-            |> assign_query(key, read_model, query, args, opts)
+            |> assign_query_result(key, result, q.many?)
 
           {:error, reason} ->
             raise "Arc could not subscribe to #{inspect(read_model)}.#{query}: #{inspect(reason)}. Is #{inspect(socket.assigns.arc_application)} started in the supervision tree?"
@@ -526,7 +525,7 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
             keyword()
           ) :: Phoenix.LiveView.Socket.t()
     def stream_observable(socket, key, read_model, query, args \\ %{}, opts \\ []) do
-      {stream_opts, query_opts} = Keyword.split(opts, [:key, :dom_id, :insert_at])
+      {stream_opts, opts} = Keyword.split(opts, [:key, :dom_id, :insert_at])
       descriptor = read_model.__arc__()
       q = find_query!(descriptor, query)
 
@@ -542,15 +541,15 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
           (identity && fn item -> "#{key}-#{identity_value(item, identity)}" end)
 
       socket = if dom_id, do: stream_configure(socket, key, dom_id: dom_id), else: socket
-      result = run_query(socket, descriptor, q, args, query_opts)
+      {ctx, query_opts} = query_context(socket, opts)
+      raw = Map.new(args, fn {k, v} -> {Cratis.Arc.Naming.camel(k), v} end)
+      result = Cratis.Arc.Pipeline.execute_query(descriptor, q, raw, ctx, query_opts)
       items = data(result, true)
 
       socket =
         socket |> stream(key, items, reset: true) |> assign(result_key(key), without_data(result))
 
       if connected?(socket) do
-        raw = Map.new(args, fn {k, v} -> {Cratis.Arc.Naming.camel(k), v} end)
-
         case Map.get(socket.assigns.arc_subscriptions, key) do
           nil -> :ok
           {pid, _many?} -> Subscription.stop(pid)
@@ -562,7 +561,7 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
           descriptor: descriptor,
           query: q,
           args: raw,
-          ctx: context(socket),
+          ctx: ctx,
           opts: query_opts,
           transfer: :changes,
           previous: if(QueryResult.success?(result), do: items),
@@ -605,17 +604,15 @@ if Code.ensure_loaded?(Phoenix.LiveView) do
       Enum.reduce(change_set.added, socket, &stream_insert(&2, key, &1, at: insert_at))
     end
 
-    defp run_query(socket, descriptor, q, args, query_opts) do
-      {context_opts, pipeline_opts} = Keyword.split(query_opts, [:tenant])
-      raw = Map.new(args, fn {k, v} -> {Cratis.Arc.Naming.camel(k), v} end)
+    defp query_context(socket, opts) do
+      {context_opts, query_opts} = Keyword.split(opts, [:tenant])
+      {context(socket, context_opts), query_opts}
+    end
 
-      Cratis.Arc.Pipeline.execute_query(
-        descriptor,
-        q,
-        raw,
-        context(socket, context_opts),
-        pipeline_opts
-      )
+    defp assign_query_result(socket, key, result, many?) do
+      socket
+      |> assign(key, data(result, many?))
+      |> assign(result_key(key), result)
     end
 
     defp find_query!(descriptor, name) do
