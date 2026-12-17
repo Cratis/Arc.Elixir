@@ -43,7 +43,7 @@
 
 ### Changed
 
-- **Breaking: the event model explorer requires an explicit opt-in.** `event_model:` defaults to `false`, and the Mix `:dev` environment no longer serves `/.cratis/event-model`. Set `event_model: true` in `config/dev.exs` to keep it while developing; `:auto` is no longer supported. (#85)
+- **Breaking: the event model explorer requires an explicit opt-in.** `event_model:` defaults to `false`, and the Mix `:dev` environment no longer turns on `/.cratis/event-model` by itself. Set `event_model: true` in `config/dev.exs` to keep it while developing; `:auto` is no longer supported. (#85)
 - **Breaking: development hosts require an explicit opt-in.** Arc warns at startup when rehearsals and availability overrides are accepted as sent. If you relied on the Mix `:dev` environment to enable this mode, set `development_host: true` in `config/dev.exs`; `:auto` is no longer supported. (#82)
 - **MongoDB collections are named in the plural, as on .NET.** `cratis_arc_mongodb` names the collection of `Book` `Books` (`books` with `:camel_case`; `Family` is `Families`), as `DefaultNamingPolicy` and `CamelCaseNamingPolicy` do in Arc on .NET. Pass `naming_policy: {:camel_case, pluralize: false}`, or `collection:` on a document, to keep singular names.
 - **Arc requires Chronicle for Elixir 5.3** (`{:cratis_chronicle, "~> 5.3"}`), the first release with rehearsals and branches.
