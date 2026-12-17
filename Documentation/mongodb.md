@@ -76,6 +76,7 @@ Change streams, which [observation](#observe-a-collection) needs, require a repl
 | `database` | none, required | The database of the default tenant |
 | `naming_policy` | `:none` | `:none`, `:camel_case`, `:snake_case`, one of them with `pluralize: false`, or a module implementing `Cratis.Arc.MongoDB.NamingPolicy`. Collections are plural by default, as on .NET |
 | `direct_connection` | the connection string decides | Connect to the one server given instead of discovering the replica set |
+| `collation` | `[locale: "en", strength: 2]` | MongoDB's collation for filters, sorts and indexes; the default ignores case. It is the server's own document (`numericOrdering: true`, `locale: "nb"`), passed to the driver as given; `nil` is binary comparison; a call overrides it with `collation:` |
 | `database_resolver` | the default naming | A module implementing `Cratis.Arc.MongoDB.DatabaseNameResolver` |
 | `server_resolver` | the configured `server` | A module implementing `Cratis.Arc.MongoDB.ServerResolver` |
 | `connection_resolution` | none | Where to connect, and as whom, per tenant: [see below](#place-tenants-on-their-own-servers) |

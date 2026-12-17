@@ -23,6 +23,7 @@ defmodule Cratis.Arc.MongoDB.Collection do
             name: nil,
             document: nil,
             policy: nil,
+            collation: nil,
             overlay: []
 
   @type t :: %__MODULE__{
@@ -35,6 +36,7 @@ defmodule Cratis.Arc.MongoDB.Collection do
           name: String.t(),
           document: module(),
           policy: module(),
+          collation: map() | nil,
           overlay: Cratis.Arc.MongoDB.Overlay.t()
         }
 end
