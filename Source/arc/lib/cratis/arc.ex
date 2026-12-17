@@ -74,12 +74,29 @@ defmodule Cratis.Arc do
   end
 
   @doc """
-  A new UUID v4 string, for a command key such as a new author's id.
+  A new UUID string, for a command key such as a new author's id.
 
       %RegisterAuthor{id: Cratis.Arc.new_id(), name: "Ada"}
+
+  `:v4` (default) is random, as `Guid.NewGuid()` is on .NET. `:v7` is time-ordered, as
+  `Guid.CreateVersion7()` is: ids made later sort after those made earlier, which keeps the index of a
+  collection keyed by it compact and lets a list be ordered by id. Either is stored the same way, as the
+  standard UUID representation (BSON binary subtype 4, see `Cratis.Arc.MongoDB.Document`).
   """
-  @spec new_id() :: String.t()
-  defdelegate new_id(), to: Context, as: :new_correlation_id
+  @spec new_id(:v4 | :v7) :: String.t()
+  def new_id(version \\ :v4)
+  def new_id(:v4), do: Context.new_correlation_id()
+
+  def new_id(:v7) do
+    <<rand_a::12, rand_b::62, _::6>> = :crypto.strong_rand_bytes(10)
+    uuid(<<System.os_time(:millisecond)::48, 7::4, rand_a::12, 2::2, rand_b::62>>)
+  end
+
+  defp uuid(
+         <<a::binary-size(4), b::binary-size(2), c::binary-size(2), d::binary-size(2),
+           e::binary-size(6)>>
+       ),
+       do: Enum.map_join([a, b, c, d, e], "-", &Base.encode16(&1, case: :lower))
 
   @doc """
   Builds a context for `application` from the given options. `:rehearsal` enters a declared rehearsal by name

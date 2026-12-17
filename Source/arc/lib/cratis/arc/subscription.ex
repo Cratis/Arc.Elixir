@@ -9,6 +9,14 @@ defmodule Cratis.Arc.Subscription do
   sends the owner `{:arc_query_result, id, %Cratis.Arc.QueryResult{}}`, and sends another every time a
   watched read model changes or a topic is notified. It monitors the owner and ends with it.
 
+  By default every message is the whole result. With `transfer: :changes` in the spec the first message
+  is the whole result (or, with `previous:` in the spec, only what differs from those items) and each later one is `{:arc_query_changes, id, %Cratis.Arc.ChangeSet{}}`, what
+  was added, replaced and removed since the last one, and nothing is sent when nothing changed. The
+  subscription keeps the last result to compare with. The whole result is sent again when it cannot be
+  described as changes: the query failed, its items have no identity, or it asks for a sort or a page
+  (`Cratis.Arc.ChangeSet.ordered?/1`). Spec `:key` names the identity member. This knows nothing of
+  where the data comes from: any source that triggers a re-run works the same.
+
   It uses `restart: :temporary`: a failing subscription ends instead of restarting and failing
   again in a loop; the client resubscribes.
   """
@@ -17,7 +25,7 @@ defmodule Cratis.Arc.Subscription do
 
   require Logger
 
-  alias Cratis.Arc.{Notifier, Pipeline}
+  alias Cratis.Arc.{ChangeSet, Notifier, Pipeline, QueryResult}
 
   @debounce_ms 25
 
@@ -45,7 +53,13 @@ defmodule Cratis.Arc.Subscription do
   @impl true
   def init(spec) do
     Process.monitor(spec.owner)
-    state = Map.merge(spec, %{pending?: false, watchers: []})
+
+    state =
+      Map.merge(
+        %{transfer: :snapshot, key: nil},
+        Map.merge(%{previous: nil}, spec) |> Map.merge(%{pending?: false, watchers: []})
+      )
+
     {:ok, state, {:continue, :subscribe}}
   end
 
@@ -67,7 +81,7 @@ defmodule Cratis.Arc.Subscription do
     for topic <- state.query.topics,
         do: Registry.register(Notifier.registry(state.app), topic, nil)
 
-    send_result(state)
+    state = send_result(state)
     {:noreply, %{state | watchers: watchers}}
   end
 
@@ -96,7 +110,7 @@ defmodule Cratis.Arc.Subscription do
   def handle_info({:arc_notify, _topic}, state), do: {:noreply, schedule(state)}
 
   def handle_info(:rerun, state) do
-    send_result(state)
+    state = send_result(state)
     {:noreply, %{state | pending?: false}}
   end
 
@@ -131,6 +145,42 @@ defmodule Cratis.Arc.Subscription do
     result =
       Pipeline.execute_query(state.descriptor, state.query, state.args, state.ctx, state.opts)
 
+    deliver(result, state)
+  end
+
+  defp deliver(result, %{transfer: :snapshot} = state) do
     send(state.owner, {:arc_query_result, state.id, result})
+    state
+  end
+
+  defp deliver(%QueryResult{data: items} = result, %{transfer: :changes} = state)
+       when is_list(items) do
+    if QueryResult.success?(result),
+      do: deliver_changes(result, items, state),
+      else: snapshot(result, state)
+  end
+
+  defp deliver(result, state), do: snapshot(result, state)
+
+  defp deliver_changes(result, items, state) do
+    change_set = ChangeSet.diff(state.previous, items, key: state.key)
+
+    cond do
+      state.previous == nil or ChangeSet.ordered?(state.opts) or not change_set.identity? ->
+        snapshot(result, state)
+
+      ChangeSet.empty?(change_set) ->
+        state
+
+      true ->
+        send(state.owner, {:arc_query_changes, state.id, change_set})
+        %{state | previous: items}
+    end
+  end
+
+  # The whole result, which the owner shows instead of what it had. `previous` is what the owner now has.
+  defp snapshot(%QueryResult{data: items} = result, state) do
+    send(state.owner, {:arc_query_result, state.id, result})
+    %{state | previous: if(is_list(items) and QueryResult.success?(result), do: items)}
   end
 end

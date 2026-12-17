@@ -92,6 +92,58 @@ defmodule Cratis.Arc.LiveViewTest do
     assert render(signed_in) =~ "Hello root"
   end
 
+  describe "a stream of an observable query" do
+    defp author(id, name), do: %ArcFixtures.Authors.Author{id: id, name: name}
+
+    defp notify_with(authors) do
+      ArcFixtures.Store.put(authors)
+      Cratis.Arc.Notifier.notify(ArcFixtures.App, "authors")
+    end
+
+    test "renders what the query returns on the static render and when connected" do
+      {:ok, view, html} = live(build_conn(), "/authors/stream")
+
+      assert html =~ "Ada"
+      assert render(view) =~ "Ada"
+    end
+
+    test "adds an item that appeared" do
+      {:ok, view, _html} = live(build_conn(), "/authors/stream")
+
+      notify_with([author(@id, "Ada"), author("b", "Bob")])
+
+      assert eventually(fn -> render(view) =~ "Bob" end)
+      assert render(view) =~ "Ada"
+    end
+
+    test "updates an item that changed, in place" do
+      {:ok, view, _html} = live(build_conn(), "/authors/stream")
+
+      notify_with([author(@id, "Ada Lovelace")])
+
+      assert eventually(fn -> render(view) =~ "Ada Lovelace" end)
+      refute render(view) =~ ~r/<li[^>]*>Ada<\/li>/
+    end
+
+    test "removes an item that went" do
+      {:ok, view, _html} = live(build_conn(), "/authors/stream")
+
+      notify_with([author("b", "Bob")])
+
+      assert eventually(fn -> render(view) =~ "Bob" and not (render(view) =~ "Ada") end)
+    end
+
+    test "sends the browser nothing when the result did not change" do
+      {:ok, view, _html} = live(build_conn(), "/authors/stream")
+      before = render(view)
+
+      notify_with([author(@id, "Ada")])
+      Process.sleep(120)
+
+      assert render(view) == before
+    end
+  end
+
   describe "the request's tenant and forwarded identity" do
     @principal %{userId: "alice", userDetails: "Alice", userRoles: ["admin"], claims: []}
                |> Jason.encode!()

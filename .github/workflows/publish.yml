@@ -186,6 +186,51 @@ jobs:
         env:
           HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
 
+  publish-mongodb:
+    # `cratis_arc_mongodb` is released with `cratis_arc`, at the same version, and needs that release on Hex to
+    # resolve its dependency, so it goes after the Arc package.
+    name: Publish MongoDB package to Hex
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [release, publish]
+    if: needs.release.outputs.publish == 'true'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Elixir and Erlang
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1
+        with:
+          elixir-version: ${{ env.ELIXIR_VERSION }}
+          otp-version: ${{ env.OTP_VERSION }}
+
+      - name: Write package VERSION files
+        # With no `../arc` beside it the package depends on the published `cratis_arc` of its own version.
+        run: |
+          echo "${{ needs.release.outputs.version }}" > Source/arc_mongodb/VERSION
+          rm -rf Source/arc
+
+      - name: Install Hex and Rebar
+        working-directory: ./Source/arc_mongodb
+        run: |
+          mix local.hex --force
+          mix local.rebar --force
+
+      - name: Install dependencies
+        working-directory: ./Source/arc_mongodb
+        run: mix deps.get
+
+      - name: Compile
+        working-directory: ./Source/arc_mongodb
+        run: mix compile
+
+      - name: Publish to Hex
+        working-directory: ./Source/arc_mongodb
+        run: mix hex.publish --yes
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+
   verify-published:
     # A merge that publishes nothing is the failure mode that silently costs a release: the release job
     # succeeds, every publish job is skipped for want of should-publish, and the whole run reports green. Fail

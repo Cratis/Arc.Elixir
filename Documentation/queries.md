@@ -137,7 +137,7 @@ Cratis.Arc.Notifier.notify(MyApp.Arc, "authors")
 
 `Cratis.Arc.Notifier` reaches subscriptions on the same node. To reach every node, broadcast with `Phoenix.PubSub` and call `notify/2` in the receiver on each node.
 
-Re-runs are debounced by 25 ms, so a burst of changes produces one result.
+Re-runs are debounced by 25 ms, so a burst of changes produces one result. Where a change reaches the screen depends on the consumer: a hub sends a snapshot, or the change set when it is asked for `delta`; a LiveView assign is replaced; a LiveView stream is sent the change set. All use `Cratis.Arc.ChangeSet`, so a store only has to say that something changed.
 
 ## Run a query from code
 
@@ -150,5 +150,5 @@ The result is a `Cratis.Arc.QueryResult`; `Cratis.Arc.QueryResult.to_wire/1` is 
 
 ## Next steps
 
-- [LiveView](live-view.md) keeps an assign current from an observable query.
+- [LiveView](live-view.md) keeps an assign, or a stream that is sent only the changes, current from an observable query.
 - [React and generated proxies](react-proxies.md) turns each query into a typed hook.
