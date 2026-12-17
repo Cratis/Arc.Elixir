@@ -59,13 +59,15 @@ defmodule Cratis.Arc.Upgrade.V2 do
         {[], []}
 
       use_node ->
-        {types_patch(use_node) ++ query_patches(stmts, source),
-         notices(parts, stmts) ++ types_notice(use_node, parts, source)}
+        manual = multi_clause_queries(stmts)
+
+        {types_patch(use_node) ++ query_patches(stmts, source, manual),
+         notices(parts, manual) ++ types_notice(use_node, parts, source)}
     end
   end
 
   # A query whose function has more than one clause is left for a person.
-  defp notices(parts, stmts) do
+  defp multi_clause_queries(stmts) do
     stmts
     |> Enum.flat_map(fn
       {:def, _, [head | _]} -> [name_of(head)]
@@ -73,7 +75,11 @@ defmodule Cratis.Arc.Upgrade.V2 do
     end)
     |> Enum.frequencies()
     |> Enum.filter(fn {name, count} -> count > 1 and query_name?(stmts, name) end)
-    |> Enum.map(fn {name, _} ->
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp notices(parts, manual) do
+    Enum.map(manual, fn name ->
       "#{inspect(Module.concat(parts))}.#{name}: a query with more than one clause; " <>
         "merge them into one query block"
     end)
@@ -125,14 +131,19 @@ defmodule Cratis.Arc.Upgrade.V2 do
   defp key_name(key), do: key
 
   # Each @query/@observe attribute is removed and the def it annotates becomes the block.
-  defp query_patches(stmts, source) do
+  defp query_patches(stmts, source, manual) do
     stmts
     |> Enum.with_index()
     |> Enum.flat_map(fn
       {{:@, _, [{attr, _, [opts]}]} = node, index} when attr in [:query, :observe] ->
         case Enum.find(Enum.drop(stmts, index + 1), &match?({:def, _, _}, &1)) do
-          nil -> []
-          definition -> [remove_lines(node), block(attr, opts, definition, source)]
+          {:def, _, [head | _]} = definition ->
+            if name_of(head) in manual,
+              do: [],
+              else: [remove_lines(node), block(attr, opts, definition, source)]
+
+          nil ->
+            []
         end
 
       _ ->
