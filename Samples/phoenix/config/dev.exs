@@ -19,4 +19,5 @@ config :library, Library.Arc,
     Cratis.Arc.Authentication.FromAssigns
   ],
   trust_forwarded_identity_headers: true,
-  development_host: true
+  development_host: true,
+  event_model: true

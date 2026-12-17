@@ -40,9 +40,9 @@ defmodule Cratis.Arc.EventModel do
   | `/.cratis/event-model/documents/{project}/{document}/source` | the Screenplay source |
   | `/.cratis/event-model/assets/*` | the explorer's files |
 
-  Configure it with `event_model:` on the Arc application: `:auto` (the default: served under
-  `mix` in development, not in a release), `true` or `false`. The `introspection` option decides
-  who may read it. A route that reveals the whole model should not be open in production.
+  Serve it with `event_model: true` on the Arc application, typically in `config/dev.exs`; it is
+  off by default, whatever the Mix environment. The `introspection` option decides who may read
+  it. A route that reveals the whole model should not be open in production.
   """
 
   alias Cratis.Arc.EventModel.{Builder, Documents}
