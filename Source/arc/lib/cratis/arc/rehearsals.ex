@@ -61,6 +61,7 @@ defmodule Cratis.Arc.Rehearsals do
   alias Cratis.Arc.Rehearsals.{Context, Duplicate, Gates, InvalidName, Overrides, Rehearsal}
 
   @rehearsal_header "x-cratis-rehearsal"
+  @expected_rehearsal_header "x-cratis-expected-rehearsal"
   @branch_header "x-cratis-branch"
   @overrides_header "x-cratis-availability-overrides"
   @permission_header "x-cratis-availability-override-permission"
@@ -69,6 +70,10 @@ defmodule Cratis.Arc.Rehearsals do
   @doc "The header a request asks for a rehearsal with."
   @spec rehearsal_header() :: String.t()
   def rehearsal_header, do: @rehearsal_header
+
+  @doc "The header a request states its expected rehearsal with, without selecting it."
+  @spec expected_rehearsal_header() :: String.t()
+  def expected_rehearsal_header, do: @expected_rehearsal_header
 
   @doc "The branch header, which Arc never accepts from a caller."
   @spec branch_header() :: String.t()
