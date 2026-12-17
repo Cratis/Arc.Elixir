@@ -12,6 +12,10 @@ defmodule Cratis.Arc.RoleTest do
 
   @app ArcRoles.App
 
+  defmodule StartupApp do
+    use Cratis.Arc.Application, otp_app: :cratis_arc, artifacts: [ArcRoles.Reader]
+  end
+
   defp call(conn), do: Cratis.Arc.Plug.call(conn, Cratis.Arc.Plug.init(application: @app))
 
   setup do
@@ -52,6 +56,38 @@ defmodule Cratis.Arc.RoleTest do
 
       assert descriptor.authorization.roles == ["workspace-maintainer", "Reader"]
       assert descriptor.authorization.authenticated?
+    end
+  end
+
+  describe "starting an Arc application" do
+    setup do
+      on_exit(fn -> Application.delete_env(:cratis_arc, StartupApp) end)
+    end
+
+    for {field, value} <- [description: "Says something else", carries: ["Auditor"]] do
+      test "refuses conflicting role declarations with different #{field}" do
+        declaration =
+          Keyword.put(
+            [name: "Reader", description: "Reads the workspace."],
+            unquote(field),
+            unquote(value)
+          )
+
+        Application.put_env(:cratis_arc, StartupApp, roles: [declaration])
+
+        assert {:error, {{%ArgumentError{} = error, _stacktrace}, _child}} =
+                 start_supervised(StartupApp)
+
+        assert Exception.message(error) =~ "Reader"
+      end
+    end
+
+    test "accepts identical role declarations" do
+      Application.put_env(:cratis_arc, StartupApp,
+        roles: [[name: "Reader", description: "Reads the workspace."]]
+      )
+
+      assert {:ok, _pid} = start_supervised(StartupApp)
     end
   end
 
