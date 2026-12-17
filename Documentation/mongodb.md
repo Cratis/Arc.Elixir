@@ -205,6 +205,41 @@ In a [branch](rehearsals.md#branches), entered with `Cratis.Arc.Branches.enter/2
 
 An observable query in a rehearsal or branch also follows each layer's collection and its tombstones. Requests never run in a branch, so this applies to a subscription your code starts with a context in a branch. Writes, indexes and change streams of your own work on production's collection. When Chronicle's event store databases are named differently, for example with a database prefix, configure `tombstones:` with a module implementing `Cratis.Arc.MongoDB.Tombstones`. Reads need MongoDB 4.4 or later (`$unionWith`).
 
+## Keep Chronicle-backed read models read-only
+
+A read model that a Chronicle projection or reducer builds changes by appending events. A write through its
+collection bypasses the events that explain the state, and the next replay replaces it. Write only to documents your
+application owns.
+
+`mix arc.read_model_writes` is the check for this, rule `ARCCHR0041`. It reads your source without compiling it and
+asks nothing of how you call `Cratis.Arc.MongoDB`:
+
+```bash
+mix arc.read_model_writes          # checks lib
+mix arc.read_model_writes lib test
+```
+
+```text
+lib/library/register_author.ex:14: ARCCHR0041 insert writes to read model Author, which only its Chronicle projection or reducer may change. Append an event instead.
+```
+
+It fails with the number of findings, so a CI step can run it as is. `--warn` reports the findings and succeeds. End a
+line with `# arc:disable ARCCHR0041` to accept one.
+
+A module is a Chronicle-backed read model when a `use Cratis.Chronicle.Projection, model: Model` or
+`use Cratis.Chronicle.Reducer, model: Model` in any checked file names it, so check the projections and the code that
+writes together. A write is a call of `insert`, `insert_many`, `save`, `update`, `update_many`, `delete` or
+`delete_many` of `Cratis.Arc.MongoDB`, qualified, through an alias or imported, whose scope is `{ctx, Model}`,
+`MongoDB.collection(ctx, Model)` (also piped) or a variable bound to either, or whose document is a `%Model{}`
+literal. Reads and writes to documents Chronicle does not back are not reported.
+
+It is a guardrail on statically visible calls, not a security boundary. Models are matched by the last segment of the
+module name. It does not follow a scope handed to a function as an argument, a model chosen at runtime, raw
+`mongodb_driver` calls or a connection you open yourself. It is a Mix task, not a rule of the
+[compile-time analyzer](code-analysis/index.md): the compiler reports a call without its arguments, and the model is
+an argument. The same rule exists for .NET
+([ARCCHR0041](https://www.cratis.io/arc/backend/csharp/chronicle/code-analysis/arcchr0041/)) and TypeScript.
+
 ## Test
 
 ```elixir
