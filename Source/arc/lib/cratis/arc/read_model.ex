@@ -135,6 +135,16 @@ defmodule Cratis.Arc.ReadModel do
     do: define(name, opts, true, block, __CALLER__)
 
   defp define(name, opts, observable?, block, caller) do
+    # A repeated `:params` would silently drop all but the first (a marker included).
+    if length(Keyword.get_values(opts, :params)) > 1,
+      do:
+        fail!(
+          caller,
+          name,
+          :params,
+          "`params:` is given more than once; declare them in one list"
+        )
+
     declared = opts |> Keyword.get(:params, []) |> List.wrap()
     check_caller_identity!(name, declared, caller)
     params = Enum.map(declared, fn {param, _type} -> param end)
@@ -163,6 +173,18 @@ defmodule Cratis.Arc.ReadModel do
   # A caller-identity parameter is declared exactly as `{:caller_identity, :id | :user_name}`;
   # the marker anywhere else in a declaration (optional, a list, nested) is an error, not ignored.
   defp check_caller_identity!(query, declared, caller) do
+    markers = for {param, type} <- declared, match?({:caller_identity, _}, type), do: param
+    wires = Enum.map(markers, &Cratis.Arc.CallerIdentity.wire/1)
+
+    for {param, type} <- declared,
+        not match?({:caller_identity, _}, type),
+        Cratis.Arc.CallerIdentity.wire(param) in wires do
+      fail!(caller, query, param, "its name is also declared as a caller-identity parameter")
+    end
+
+    if length(Enum.uniq_by(markers, &Cratis.Arc.CallerIdentity.wire/1)) != length(markers),
+      do: fail!(caller, query, hd(markers), "a caller-identity name is declared more than once")
+
     for {param, type} <- declared, mentions_caller_identity?(type) do
       case type do
         {:caller_identity, part} when part in [:id, :user_name] ->

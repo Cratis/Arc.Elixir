@@ -47,6 +47,20 @@ defmodule Cratis.Arc.CallerIdentityTest do
     :ok
   end
 
+  defp put_tenancy(app, tenancy) do
+    previous = Application.get_env(:cratis_arc, app)
+    Application.put_env(:cratis_arc, app, Keyword.merge(previous || [], tenancy: tenancy))
+    Cratis.Arc.Application.refresh(app)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:cratis_arc, app, previous),
+        else: Application.delete_env(:cratis_arc, app)
+
+      Cratis.Arc.Application.refresh(app)
+    end)
+  end
+
   defp stop_subscriptions do
     supervisor = ArcCaller.App.Subscriptions
 
@@ -114,6 +128,33 @@ defmodule Cratis.Arc.CallerIdentityTest do
       conn = get_query(:mine, "category=books&page=-1", nil)
 
       assert conn.status == 403
+      refute ran?()
+    end
+
+    test "an anonymous caller is refused before a malformed query string is decoded" do
+      for query <- ["category=%FF", "%FF=1", "category=books&page=%"] do
+        assert get_query(:mine, query, nil).status == 403
+      end
+
+      refute ran?()
+    end
+
+    test "an anonymous caller is refused before the tenant query parameter is decoded" do
+      put_tenancy(ArcCaller.App, resolver: :query)
+
+      assert get_query(:mine, "tenantId=%FF", nil).status == 403
+      refute ran?()
+    end
+
+    test "an anonymous QUERY request is refused without its body being read" do
+      conn =
+        conn(:query, route(:mine), Jason.encode!(%{"arguments" => %{"category" => "c"}}))
+        |> put_req_header("content-type", "application/json")
+        |> call()
+
+      assert conn.status == 403
+      {_adapter, %{req_body: unread}} = conn.adapter
+      assert unread != ""
       refute ran?()
     end
 
@@ -457,6 +498,42 @@ defmodule Cratis.Arc.CallerIdentityTest do
     end
   end
 
+  describe "before availability is decided" do
+    alias Cratis.Arc.Availability.Memory
+
+    setup do
+      start_supervised!({ArcCallerAvail.App, []})
+      start_supervised!({Memory, app: ArcCallerAvail.App})
+      Memory.grant(:system, "Admin")
+      # The availability condition cannot be decided: an identified caller gets a retryable 503.
+      Process.put(:vessel, :fail)
+      on_exit(fn -> Process.delete(:vessel) end)
+      :ok
+    end
+
+    defp mine(principal),
+      do:
+        Cratis.Arc.query(ArcCallerAvail.App, ArcCallerAvail.Fleet.Mine, :mine, %{},
+          principal: principal,
+          tenant: "acme"
+        )
+
+    test "a caller without a sub is not authorized, not told to retry" do
+      result = mine(Principal.new("has-an-id", "Tess"))
+
+      refute result.authorized?
+      assert QueryResult.status(result) == 403
+    end
+
+    @tag capture_log: true
+    test "an identified caller still meets the unavailable decision" do
+      result = mine(user("u1"))
+
+      assert result.retryable?
+      assert QueryResult.status(result) == 503
+    end
+  end
+
   describe "what clients can see" do
     test "the structure listing offers no caller-identity argument", %{arc: _arc} do
       conn =
@@ -530,6 +607,15 @@ defmodule Cratis.Arc.CallerIdentityTest do
           {"a marker deep inside a type",
            "[a: {:x, [{:y, %{k: {1, {2, [{:caller_identity, :id}]}}}}]}]"},
           {"a marker from an attribute", "[a: @marker_with_options]"},
+          {"the culture hint", "[_cratisUiCulture: {:caller_identity, :id}]"},
+          {"the culture hint in lower case", "[_cratisuiculture: {:caller_identity, :id}]"},
+          {"a paging key in upper case", "[pageSize: {:caller_identity, :id}]"},
+          {"a repeated params option", "[a: :string], params: [a: {:caller_identity, :id}]"},
+          {"a name also declared as an argument", "[a: :string, a: {:caller_identity, :id}]"},
+          {"a camelCase twin of an argument",
+           "[user_id: :string, userId: {:caller_identity, :id}]"},
+          {"a caller-identity name declared twice",
+           "[a: {:caller_identity, :id}, a: {:caller_identity, :user_name}]"},
           {"a wait key", "[wait_for_first_result: {:caller_identity, :id}]"}
         ] do
       test "refuses #{label} at compile time, naming the parameter" do

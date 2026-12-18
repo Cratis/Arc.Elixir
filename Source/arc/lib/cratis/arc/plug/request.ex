@@ -22,7 +22,7 @@ defmodule Cratis.Arc.Plug.Request do
           {:ok, Plug.Conn.t(), Context.t()}
           | {:unauthenticated, Plug.Conn.t()}
           | {:refused, Plug.Conn.t()}
-  def build(conn, app) do
+  def build(conn, app, identified? \\ fn _principal -> true end) do
     %{config: config, localization: localization} = Cratis.Arc.Application.state(app)
     conn = RequestLocalization.prepare(conn, localization)
     correlation = correlation_id(conn, config[:correlation_header])
@@ -45,30 +45,40 @@ defmodule Cratis.Arc.Plug.Request do
             :anonymous -> Principal.anonymous()
           end
 
-        tenant = Cratis.Arc.Tenancy.resolve(conn, principal, config)
-
-        case Admission.admit(conn, app, principal, tenant, proof) do
-          {:ok, rehearsal} ->
-            ctx =
-              Cratis.Arc.context(app,
-                principal: principal,
-                ui_language: Localization.ui_language(conn),
-                tenant: tenant,
-                rehearsal: rehearsal,
-                correlation_id: correlation,
-                allowed_severity: allowed_severity(conn)
-              )
-
-            {:ok, conn, ctx}
-
-          {:refused, refusal} ->
-            # The refusal tells the caller whom to ask: the operator (`not-available`) or the
-            # application owner (`forbidden`).
-            refused(conn, 403, %{"refusal" => Cratis.Arc.Rehearsals.refusal_to_wire(refusal)})
-
-          {:mismatch, effective} ->
-            refused(conn, 409, %{"refusal" => "rehearsal-mismatch", "effective" => effective})
+        # The caller is judged on the principal alone, before the tenant (which may decode the query
+        # string) or anything else of the request is read.
+        if identified?.(principal) do
+          admit(conn, app, config, principal, proof, correlation)
+        else
+          {:unidentified, conn, correlation}
         end
+    end
+  end
+
+  defp admit(conn, app, config, principal, proof, correlation) do
+    tenant = Cratis.Arc.Tenancy.resolve(conn, principal, config)
+
+    case Admission.admit(conn, app, principal, tenant, proof) do
+      {:ok, rehearsal} ->
+        ctx =
+          Cratis.Arc.context(app,
+            principal: principal,
+            ui_language: Localization.ui_language(conn),
+            tenant: tenant,
+            rehearsal: rehearsal,
+            correlation_id: correlation,
+            allowed_severity: allowed_severity(conn)
+          )
+
+        {:ok, conn, ctx}
+
+      {:refused, refusal} ->
+        # The refusal tells the caller whom to ask: the operator (`not-available`) or the
+        # application owner (`forbidden`).
+        refused(conn, 403, %{"refusal" => Cratis.Arc.Rehearsals.refusal_to_wire(refusal)})
+
+      {:mismatch, effective} ->
+        refused(conn, 409, %{"refusal" => "rehearsal-mismatch", "effective" => effective})
     end
   end
 

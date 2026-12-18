@@ -46,3 +46,27 @@ end
 defmodule ArcCaller.TenantApp do
   use Cratis.Arc.Application, otp_app: :cratis_arc, artifacts: [ArcCaller.Orders.TenantClash]
 end
+
+defmodule ArcCallerAvail.Fleet.Mine do
+  @moduledoc "A caller-scoped query behind an availability condition that can fail."
+  use Cratis.Arc.ReadModel, model: ArcAvail.Vessel
+  allow_anonymous()
+
+  query :mine,
+    many: true,
+    available: [for: "Admin", when: ArcAvail.HasReported],
+    params: [user_id: {:caller_identity, :id}] do
+    {:ok, []}
+  end
+end
+
+defmodule ArcCallerAvail.App do
+  use Cratis.Arc.Application,
+    otp_app: :cratis_arc,
+    artifacts: [ArcCallerAvail.Fleet.Mine],
+    availability: [
+      definition: ArcAvail.Fleet.Vessels.Availability,
+      audience_source: Cratis.Arc.Availability.Memory,
+      suspension_source: Cratis.Arc.Availability.Memory
+    ]
+end

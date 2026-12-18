@@ -42,7 +42,8 @@ defmodule Cratis.Arc.CallerIdentity do
 
   @doc false
   @spec reserved?(atom() | String.t()) :: boolean()
-  def reserved?(name), do: wire(name) in @reserved
+  def reserved?(name),
+    do: String.downcase(to_string(name)) in @reserved or wire(name) in @reserved
 
   @doc false
   @spec wire(atom() | String.t()) :: String.t()
@@ -98,7 +99,12 @@ defmodule Cratis.Arc.CallerIdentity do
   """
   @spec resolve(Cratis.Arc.Descriptor.Query.t(), Context.t()) ::
           {:ok, %{atom() => String.t()}} | :error
-  def resolve(%{caller_identity: declared}, %Context{principal: principal}) do
+  def resolve(query, %Context{principal: principal}), do: resolve_principal(query, principal)
+
+  @doc "As `resolve/2`, for a principal that is not in a context yet."
+  @spec resolve_principal(Cratis.Arc.Descriptor.Query.t(), Principal.t()) ::
+          {:ok, %{atom() => String.t()}} | :error
+  def resolve_principal(%{caller_identity: declared}, principal) do
     Enum.reduce_while(declared, {:ok, %{}}, fn {name, part}, {:ok, acc} ->
       case value(principal, part) do
         nil -> {:halt, :error}
@@ -109,7 +115,12 @@ defmodule Cratis.Arc.CallerIdentity do
 
   @doc "Whether the caller of `ctx` may run `query`, as far as caller identity goes."
   @spec identified?(Cratis.Arc.Descriptor.Query.t(), Context.t()) :: boolean()
-  def identified?(query, ctx), do: not declared?(query) or resolve(query, ctx) != :error
+  def identified?(query, ctx), do: identified_principal?(query, ctx.principal)
+
+  @doc "Whether `principal` may run `query`, as far as caller identity goes."
+  @spec identified_principal?(Cratis.Arc.Descriptor.Query.t(), Principal.t()) :: boolean()
+  def identified_principal?(query, principal),
+    do: not declared?(query) or resolve_principal(query, principal) != :error
 
   defp value(%Principal{authenticated?: true} = principal, :id), do: claim(principal, "sub")
 

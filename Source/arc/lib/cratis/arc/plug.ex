@@ -113,38 +113,40 @@ defmodule Cratis.Arc.Plug do
   # Queries
 
   defp query(conn, app, {descriptor, query}) do
-    with_context(conn, app, fn conn, ctx ->
-      cond do
-        query.observable? and (websocket?(conn) or event_stream?(conn)) and
-            not CallerIdentity.identified?(query, ctx) ->
-          refuse_unidentified(conn, ctx)
+    # The caller is refused on the principal alone, before the query string, the body or the tenant
+    # are read, so nothing the request carries can turn the refusal into another answer.
+    case Request.build(conn, app, &CallerIdentity.identified_principal?(query, &1)) do
+      {:ok, conn, ctx} -> run_query(conn, app, {descriptor, query}, ctx)
+      {:unidentified, conn, correlation} -> refuse_unidentified(conn, correlation)
+      {:unauthenticated, conn} -> respond(conn, 401, %{"message" => "Authentication failed."})
+      {:refused, conn} -> conn
+    end
+  end
 
-        query.observable? and websocket?(conn) ->
-          upgrade_direct(conn, %{app: app, descriptor: descriptor, query: query, ctx: ctx})
+  defp run_query(conn, app, {descriptor, query}, ctx) do
+    cond do
+      query.observable? and websocket?(conn) ->
+        upgrade_direct(conn, %{app: app, descriptor: descriptor, query: query, ctx: ctx})
 
-        query.observable? and event_stream?(conn) ->
-          Cratis.Arc.Plug.Sse.stream(conn, app, descriptor, query, ctx)
+      query.observable? and event_stream?(conn) ->
+        Cratis.Arc.Plug.Sse.stream(conn, app, descriptor, query, ctx)
 
-        true ->
-          case request_options(conn, app) do
-            {:ok, conn, args, opts} ->
-              result = Cratis.Arc.Pipeline.execute_query(descriptor, query, args, ctx, opts)
+      true ->
+        case request_options(conn, app) do
+          {:ok, conn, args, opts} ->
+            result = Cratis.Arc.Pipeline.execute_query(descriptor, query, args, ctx, opts)
 
-              conn =
-                if conn.method == "QUERY",
-                  do: put_resp_header(conn, "cache-control", "no-store"),
-                  else: conn
+            conn =
+              if conn.method == "QUERY",
+                do: put_resp_header(conn, "cache-control", "no-store"),
+                else: conn
 
-              respond(conn, QueryResult.status(result), QueryResult.to_wire(result))
+            respond(conn, QueryResult.status(result), QueryResult.to_wire(result))
 
-            {:error, conn, message, detail, args} ->
-              # An unidentified caller is refused before the paging or body is judged: 403, not 400.
-              if CallerIdentity.identified?(query, ctx),
-                do: bad_query(conn, ctx, message, detail, args),
-                else: refuse_unidentified(conn, ctx)
-          end
-      end
-    end)
+          {:error, conn, message, detail, args} ->
+            bad_query(conn, ctx, message, detail, args)
+        end
+    end
   end
 
   defp bad_query(conn, ctx, message, detail, args) do
@@ -167,8 +169,8 @@ defmodule Cratis.Arc.Plug do
     respond(conn, 400, QueryResult.to_wire(result))
   end
 
-  defp refuse_unidentified(conn, ctx) do
-    result = %QueryResult{correlation_id: ctx.correlation_id, authorized?: false}
+  defp refuse_unidentified(conn, correlation_id) do
+    result = %QueryResult{correlation_id: correlation_id, authorized?: false}
     respond(conn, QueryResult.status(result), QueryResult.to_wire(result))
   end
 

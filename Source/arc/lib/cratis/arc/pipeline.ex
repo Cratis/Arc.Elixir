@@ -237,13 +237,15 @@ defmodule Cratis.Arc.Pipeline do
     raw_args = Cratis.Arc.CallerIdentity.strip(query, raw_args)
 
     with_logger_metadata(ctx, fn ->
-      with :ok <-
+      # As on .NET, a caller without an identity is refused before availability and authorization
+      # are decided (`QueryPipeline.PerformHostedCore` refuses before `PerformCore` runs the filters).
+      with {:ok, identity} <- caller_identity(query, ctx, base),
+           :ok <-
              available(
                Cratis.Arc.Availability.check_query(ctx, descriptor, query, raw_args),
                base
              ),
            :ok <- authorize_query(query.authorization, ctx, base),
-           {:ok, identity} <- caller_identity(query, ctx, base),
            :ok <- filter(Cratis.Arc.Filter.run_query(ctx, descriptor, query), base),
            {:ok, args} <- bind_arguments(query, raw_args, ctx, base) do
         args = Map.merge(args, identity)
