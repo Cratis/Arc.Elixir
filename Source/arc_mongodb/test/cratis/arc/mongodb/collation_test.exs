@@ -14,6 +14,16 @@ defmodule Cratis.Arc.MongoDB.CollationTest do
 
   defp titles(books), do: Enum.map(books, & &1.title)
 
+  defp create_case_insensitive_collection(ctx) do
+    collection = MongoDB.collection(ctx, Book)
+
+    :ok =
+      Mongo.create(collection.topology, collection.name,
+        database: collection.database,
+        collation: %{locale: "en", strength: 2}
+      )
+  end
+
   test "a sort ignores case by default", %{ctx: ctx} do
     add(ctx, ["banana", "Apple", "cherry", "Banana2"])
 
@@ -32,7 +42,8 @@ defmodule Cratis.Arc.MongoDB.CollationTest do
     assert MongoDB.count({ctx, Book}, %{title: "DUNE"}) == 1
   end
 
-  test "a call can ask for MongoDB's own binary comparison", %{ctx: ctx} do
+  test "a call can use binary comparison on a case-insensitive collection", %{ctx: ctx} do
+    create_case_insensitive_collection(ctx)
     add(ctx, ["banana", "Apple", "Cherry"])
 
     assert titles(MongoDB.all({ctx, Book}, sort: [title: :asc], collation: nil)) == [
@@ -72,12 +83,23 @@ defmodule Cratis.Arc.MongoDB.CollationTest do
              MongoDB.insert({ctx, Book}, %Book{id: Cratis.Arc.new_id(), title: "dune"})
   end
 
-  @tag mongo_options: [collation: nil]
-  test "the collation is off when the options say nil", %{ctx: ctx} do
-    add(ctx, ["banana", "Apple"])
+  test "a binary unique index allows case variants on a case-insensitive collection", %{ctx: ctx} do
+    create_case_insensitive_collection(ctx)
+    :ok = MongoDB.create_index({ctx, Book}, [title: :asc], unique: true, collation: nil)
+    add(ctx, ["Dune"])
 
-    assert titles(MongoDB.all({ctx, Book}, sort: [title: :asc])) == ["Apple", "banana"]
-    assert MongoDB.find({ctx, Book}, %{title: "apple"}) == []
+    assert {:ok, %Book{}} =
+             MongoDB.insert({ctx, Book}, %Book{id: Cratis.Arc.new_id(), title: "dune"})
+  end
+
+  @tag mongo_options: [collation: nil]
+  test "the application can default to binary comparison on a case-insensitive collection", %{
+    ctx: ctx
+  } do
+    create_case_insensitive_collection(ctx)
+    add(ctx, ["Apple"])
+
+    assert %Cratis.Arc.Page{items: [], total: 0} = MongoDB.page({ctx, Book}, %{title: "apple"})
   end
 
   @tag mongo_options: [collation: [locale: "nb", strength: 1]]
