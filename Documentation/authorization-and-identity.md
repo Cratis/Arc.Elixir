@@ -202,6 +202,8 @@ The callback receives a `Cratis.Arc.Identity.Context` built from the request pri
 
 It returns `{:ok, details}`, or `{:unauthorized, details}` when the user is signed in but may not use the application at all. A `Cratis.Arc.Identity.Details` struct says the same with a flag. An application without a provider does not serve `/.cratis/me`, and the client treats that as "no identity endpoint". Give the application more than one provider and startup fails, naming them; pick one with the `identity_details:` option.
 
+Return `%Cratis.Arc.Identity.Details{details: details, roles: ["Reviewer"]}` to add display-only roles. Successful identities from `/.cratis/me` and LiveView's `assign_identity/2` combine these with the principal's roles, remove blanks and duplicates, and sort in case-sensitive ordinal order without trimming nonblank roles. The principal is unchanged: roles from identity details do not grant access to commands, queries, or policies.
+
 ### What the endpoint answers
 
 | Caller | Status | Body |

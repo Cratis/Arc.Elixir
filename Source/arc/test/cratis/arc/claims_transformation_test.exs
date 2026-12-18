@@ -116,7 +116,7 @@ defmodule Cratis.Arc.ClaimsTransformationTest do
     test "runs in order, each seeing what the one before returned" do
       configure(claims_transformations: [AddsDepartment, AddsRoleFromClaim])
 
-      assert {200, %{"roles" => ["viewer", "dept:Engineering"]}} = me()
+      assert {200, %{"roles" => ["dept:Engineering", "viewer"]}} = me()
     end
 
     test "refuses the request as not authenticated when it cannot complete the principal" do
@@ -152,14 +152,14 @@ defmodule Cratis.Arc.ClaimsTransformationTest do
     test "adds the roles the application grants to those the credential carried" do
       configure(roles_providers: [GrantsEditor])
 
-      assert {200, %{"roles" => ["viewer", "editor", "reader"]}} = me()
+      assert {200, %{"roles" => ["editor", "reader", "viewer"]}} = me()
     end
 
     test "never adds a role twice" do
       configure(roles_providers: [GrantsEditor])
 
-      assert {200, %{"roles" => ["editor", "reader"]}} =
-               me(Principal.new("u1", "Ada", roles: ["editor"]))
+      principal = Principal.new("u1", "Ada", roles: ["editor"])
+      assert pipeline_context(principal).principal.roles == ["editor", "reader"]
     end
 
     test "removes nothing the credential carried" do
@@ -172,7 +172,7 @@ defmodule Cratis.Arc.ClaimsTransformationTest do
     test "providers run in order, each seeing the roles the ones before added" do
       configure(roles_providers: [GrantsEditor, GrantsAdmin])
 
-      assert {200, %{"roles" => ["viewer", "editor", "reader", "admin"]}} = me()
+      assert {200, %{"roles" => ["admin", "editor", "reader", "viewer"]}} = me()
     end
 
     test "run after the claims transformations" do
@@ -180,7 +180,7 @@ defmodule Cratis.Arc.ClaimsTransformationTest do
 
       assert {200,
               %{
-                "roles" => ["viewer", "editor", "reader"],
+                "roles" => ["editor", "reader", "viewer"],
                 "details" => %{"department" => "Engineering"}
               }} =
                me()

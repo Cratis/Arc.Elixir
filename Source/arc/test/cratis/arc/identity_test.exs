@@ -8,7 +8,42 @@ defmodule Cratis.Arc.IdentityTest do
   import Plug.Conn
   import Plug.Test
 
+  alias Cratis.Arc.{CommandResult, LiveView, Principal, QueryResult}
+
   @app ArcFixtures.App
+
+  defmodule DetailsRolesProvider do
+    use Cratis.Arc.Identity.Provider
+
+    alias Cratis.Arc.Identity.Details
+
+    @impl true
+    def details(%{id: "unicode"}),
+      do: %Details{roles: ["\u{10000}", "\u2000", "role", nil]}
+
+    def details(%{id: "no-provider-roles"}), do: %Details{roles: nil}
+
+    def details(%{name: "banned"}),
+      do: %Details{authorized?: false, details: %{admitted: false}, roles: ["B"]}
+
+    def details(_context), do: %Details{roles: ["a", "A", "B", " \t"]}
+  end
+
+  defmodule ChangeProtectedValue do
+    use Cratis.Arc.Command
+    authorize roles: ["B"]
+
+    @impl true
+    def handle(_command, _context), do: {:ok, true}
+  end
+
+  defmodule ProtectedValues do
+    use Cratis.Arc.ReadModel, model: ArcFixtures.Authors.Author
+
+    query :list, many: true, authorize: [roles: ["B"]] do
+      {:ok, []}
+    end
+  end
 
   setup do
     previous = Application.get_env(:cratis_arc, @app)
@@ -31,6 +66,13 @@ defmodule Cratis.Arc.IdentityTest do
 
   defp call(conn), do: Cratis.Arc.Plug.call(conn, Cratis.Arc.Plug.init(application: @app))
   defp signed_in(conn, principal), do: assign(conn, :arc_principal, principal)
+
+  defp identity_socket(principal) do
+    %Phoenix.LiveView.Socket{
+      assigns: %{__changed__: %{}, arc_application: @app, arc_principal: principal}
+    }
+    |> LiveView.assign_identity(:identity)
+  end
 
   describe "/.cratis/me" do
     test "an anonymous caller is a 401 with no body and a private response" do
@@ -94,6 +136,74 @@ defmodule Cratis.Arc.IdentityTest do
         |> Cratis.Arc.Plug.call(Cratis.Arc.Plug.init(application: NoIdentityApp))
 
       refute conn.halted
+    end
+  end
+
+  describe "details-provider display roles" do
+    setup do
+      configure(identity_details: DetailsRolesProvider)
+      :ok
+    end
+
+    for {id, principal_roles, expected} <- [
+          {"shared-example", ["Z", "a", "", "Z"], ["A", "B", "Z", "a"]},
+          {"unicode", ["\uE000", " role ", "\u0085", "\u001C"],
+           ["\u001C", " role ", "role", "\u{10000}", "\uE000"]},
+          {"no-provider-roles", ["Z", "", "A", "Z"], ["A", "Z"]}
+        ] do
+      test "HTTP and LiveView agree without changing the principal (#{id})" do
+        principal = Principal.new(unquote(id), "Ada", roles: unquote(principal_roles))
+        expected = unquote(expected)
+
+        conn = conn(:get, "/.cratis/me") |> signed_in(principal) |> call()
+        socket = identity_socket(principal)
+
+        assert conn.status == 200
+        assert %{"roles" => ^expected} = Jason.decode!(conn.resp_body)
+        assert %{authorized?: true, roles: ^expected} = socket.assigns.identity
+        assert conn.assigns.arc_principal == principal
+        assert LiveView.context(socket).principal == principal
+      end
+    end
+
+    test "provider denial stays a 403 and the LiveView identity does not gain display roles" do
+      principal = Principal.new("u2", "banned", roles: ["Z", "a", "Z"])
+
+      conn = conn(:get, "/.cratis/me") |> signed_in(principal) |> call()
+      socket = identity_socket(principal)
+
+      assert conn.status == 403
+      assert conn.resp_body == ""
+
+      assert %{
+               authenticated?: true,
+               authorized?: false,
+               roles: ["Z", "a", "Z"],
+               details: %{admitted: false}
+             } =
+               socket.assigns.identity
+    end
+
+    test "an identity-only role cannot authorize a command or query" do
+      socket = identity_socket(Principal.new("u1", "Ada", roles: ["Z"]))
+
+      assert "B" in socket.assigns.identity.roles
+
+      assert {:error, %CommandResult{authorized?: false}} =
+               LiveView.execute(socket, %ChangeProtectedValue{})
+
+      socket = LiveView.assign_query(socket, :values, ProtectedValues, :list)
+      assert %QueryResult{authorized?: false} = socket.assigns.values_result
+    end
+
+    test "the same role on the principal authorizes the command and query" do
+      socket = identity_socket(Principal.new("u1", "Ada", roles: ["Z", "B"]))
+
+      assert {:ok, %CommandResult{response: true}} =
+               LiveView.execute(socket, %ChangeProtectedValue{})
+
+      socket = LiveView.assign_query(socket, :values, ProtectedValues, :list)
+      assert %QueryResult{authorized?: true} = socket.assigns.values_result
     end
   end
 
