@@ -46,19 +46,30 @@ defmodule Cratis.Arc.Upgrade.V2Test do
     assert notice =~ "removed types: [id: :uuid]"
   end
 
-  test "warns about a multi-clause query without changing its module" do
-    source = """
-    defmodule MyApp.Authors.Listing do
-      use Cratis.Arc.ReadModel, model: MyApp.Author
+  for {kind, definition} <- [
+        {"multi-clause",
+         """
+         def author(%{id: nil}, _ctx), do: nil
+         def author(%{id: id}, ctx), do: MyApp.read(id, ctx)
+         """},
+        {"guarded single-clause",
+         """
+         def author(%{id: id}, ctx) when is_binary(id), do: MyApp.read(id, ctx)
+         """}
+      ] do
+    test "warns about a #{kind} query without changing it" do
+      source = """
+      defmodule MyApp.Authors.Listing do
+        use Cratis.Arc.ReadModel, model: MyApp.Author
 
-      @query params: [id: :uuid], many: false
-      def author(%{id: nil}, _ctx), do: nil
-      def author(%{id: id}, ctx), do: MyApp.read(id, ctx)
+        @query params: [id: :uuid], many: false
+        #{unquote(definition)}
+      end
+      """
+
+      assert {output, [warning]} = V2.rewrite(source)
+      assert warning =~ "MyApp.Authors.Listing.author"
+      assert output == source
     end
-    """
-
-    assert {output, [warning]} = V2.rewrite(source)
-    assert warning =~ "MyApp.Authors.Listing.author"
-    assert output == source
   end
 end

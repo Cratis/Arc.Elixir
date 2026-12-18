@@ -249,6 +249,8 @@ defmodule Cratis.Arc.Application do
       tenants_providers: implementing(modules, Cratis.Arc.Identity.TenantsProvider)
     }
 
+    Cratis.Arc.AuthorizationManifest.declared(state)
+
     :persistent_term.put({@key, app}, state)
     state
   end
