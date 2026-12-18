@@ -9,7 +9,8 @@ defmodule Cratis.Arc.Plug.Introspection do
   import Plug.Conn
 
   alias Cratis.Arc.Descriptor
-  alias Cratis.Arc.Plug.{Localization, Request}
+  alias Cratis.Arc.Plug.{Localization, Request, SseHub}
+  alias Cratis.Arc.Plug.SseHub.InitialSubscription
 
   def call(conn, app, state) do
     case {conn.method, conn.request_path} do
@@ -55,7 +56,7 @@ defmodule Cratis.Arc.Plug.Introspection do
         hub(conn, app)
 
       {"GET", "/.cratis/queries/sse"} ->
-        sse_hub(conn, app)
+        sse_hub(conn, app, state.config)
 
       {"POST", "/.cratis/queries/sse/subscribe"} ->
         sse_control(conn, app, :subscribe)
@@ -84,10 +85,23 @@ defmodule Cratis.Arc.Plug.Introspection do
     end
   end
 
-  defp sse_hub(conn, app) do
+  defp sse_hub(conn, app, config) do
+    case InitialSubscription.admit(conn, config) do
+      {:ok, enabled?, encoded} -> open_sse_hub(conn, app, enabled?, encoded)
+      {:error, status} -> send_status(conn, status)
+    end
+  end
+
+  defp open_sse_hub(conn, app, enabled?, encoded) do
     case Request.build(conn, app) do
       {:ok, conn, ctx} ->
-        conn |> Cratis.Arc.Plug.SseHub.stream(app, ctx) |> halt()
+        case InitialSubscription.decode(encoded) do
+          {:ok, subscription} ->
+            conn |> SseHub.stream(app, ctx, {enabled?, subscription}) |> halt()
+
+          {:error, status} ->
+            send_status(conn, status)
+        end
 
       {:unauthenticated, conn} ->
         json(conn, 401, %{"message" => "Authentication failed."})
@@ -101,7 +115,7 @@ defmodule Cratis.Arc.Plug.Introspection do
     case Request.build(conn, app) do
       {:ok, conn, ctx} ->
         case Cratis.Arc.Plug.read_json(conn, app) do
-          {:ok, conn, %{} = body} -> Cratis.Arc.Plug.SseHub.control(conn, app, ctx, kind, body)
+          {:ok, conn, %{} = body} -> SseHub.control(conn, app, ctx, kind, body)
           {:ok, conn, _other} -> send_status(conn, 400)
           {:error, conn, _message} -> send_status(conn, 400)
         end

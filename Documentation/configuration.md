@@ -45,6 +45,8 @@ config :my_app, MyApp.Arc, introspection: :authenticated
 | `mongodb` | none | The MongoDB options of `cratis_arc_mongodb`, see [MongoDB](mongodb.md) |
 | `correlation_header` | `"x-correlation-id"` | Header reused and echoed |
 | `max_body_bytes` | `1_000_000` | Request body limit |
+| `single_request_subscribe` | `false` | Let the SSE hub GET carry its [first subscription](queries.md#subscribe-in-the-sse-get) |
+| `allowed_websocket_origins` | `nil` | Additional trusted origins for single-request SSE subscriptions. `nil` and `[]` add none. A `"*"` entry trusts every `Origin`; list specific origins instead for credentialed requests. Does not change the WebSocket route's behavior. |
 | `introspection` | `:authenticated` | Who may read the five discovery routes (commands, queries, identity schema, users, tenants): `:authenticated`, `:anonymous` or `false` to remove them. `/.cratis/me` is unaffected |
 | `expose_exceptions` | `false` | Include exception messages and stack traces in results. Never enable in production |
 

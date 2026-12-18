@@ -120,6 +120,14 @@ Both hubs speak the same protocol (`Connected`, `Subscribe`, `Unsubscribe`, `Que
 
 A browser `WebSocket` and `EventSource` cannot set request headers, so authenticate them with cookies, which an Arc authentication handler or a plug in front of Arc can read; the showcase sample shows one that turns cookies into the identity and tenant headers.
 
+#### Subscribe in the SSE GET
+
+Set `single_request_subscribe: true` on your [Arc application](configuration.md#application-options) to let the first subscription travel with `GET /.cratis/queries/sse?subscribe=<base64url>`. Encode the UTF-8 JSON control payload `{queryId, revision, request}` as base64url, omitting `connectionId`. The first frame is still `Connected`, with `supportsSingleRequestSubscribe: true` when enabled. The subscription uses the caller, tenant and rehearsal of the GET and the ordinary query authorization pipeline. It ends when the stream closes.
+
+A credentialed GET is not preflighted by browsers. An initial subscription is accepted only from the same request scheme, host and port or an explicitly configured `allowed_websocket_origins` entry. Write internationalized hosts as ASCII `xn--` labels, as browsers send them. A request without `Origin` is allowed unless `Sec-Fetch-Site` is `cross-site`. An untrusted origin gets `403`; a disabled or malformed initial subscription gets `400`; an encoded value over 4 KiB gets `414`. Avoid putting secrets or sensitive arguments in `subscribe`: base64url is not encryption, and URLs may be logged.
+
+On the Arc TypeScript client, opt in with `querySingleRequestSubscribe`. The client uses the control POST when `Connected` omits the flag. If the initial GET fails before `Connected`, it retries opening the stream without `subscribe`. The initial subscription needs no instance affinity; control POSTs still must reach the instance that owns the stream.
+
 A subscription's `transferMode` shapes what it receives: `full` sends a snapshot every time, `delta` sends a snapshot first and afterwards only the change set (`added`, `replaced`, `removed`), and without a preference every emission carries both. The change set is computed on the hub, so a source needs nothing extra to support it.
 
 ### What triggers a re-run

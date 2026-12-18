@@ -35,13 +35,20 @@ defmodule Cratis.Arc.Plug.HubSession do
   def new(app, ctx), do: %{app: app, ctx: ctx, subscriptions: %{}, revisions: %{}}
 
   @doc "The `Connected` message that opens a connection."
-  @spec connected(String.t()) :: String.t()
-  def connected(id) do
-    message("Connected", %{
+  @spec connected(String.t(), boolean()) :: String.t()
+  def connected(id, single_request_subscribe? \\ false) do
+    fields = %{
       "payload" => id,
       "keepAliveIntervalMs" => @keep_alive_ms,
       "supportsSubscriptionRevisions" => true
-    })
+    }
+
+    fields =
+      if single_request_subscribe?,
+        do: Map.put(fields, "supportsSingleRequestSubscribe", true),
+        else: fields
+
+    message("Connected", fields)
   end
 
   @doc "A `Ping` keep-alive message."
@@ -279,8 +286,10 @@ defmodule Cratis.Arc.Plug.HubSession do
   defp stale?(_state, _id, nil), do: false
   defp stale?(state, id, revision), do: revision < Map.get(state.revisions, id, 0)
 
-  defp valid_revision?(nil), do: true
-  defp valid_revision?(r), do: is_integer(r) and r > 0 and r <= @max_revision
+  @doc false
+  @spec valid_revision?(term()) :: boolean()
+  def valid_revision?(nil), do: true
+  def valid_revision?(r), do: is_integer(r) and r > 0 and r <= @max_revision
 
   defp error(query_id, text),
     do: message("Error", %{"queryId" => query_id, "payload" => text})
