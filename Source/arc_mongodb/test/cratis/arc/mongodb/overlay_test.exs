@@ -75,6 +75,14 @@ defmodule Cratis.Arc.MongoDB.OverlayTest do
     assert titles(MongoDB.all({ctx, Book})) == ["Alpha", "Beta", "Gamma"]
   end
 
+  for {limit, expected} <- [{0, ["Alpha", "Beta", "Gamma"]}, {-2, ["Alpha", "Beta"]}] do
+    test "applies limit #{limit} to a rehearsal read" do
+      books = MongoDB.find({staging(), Book}, %{}, sort: [title: :asc], limit: unquote(limit))
+
+      assert Enum.map(books, & &1.title) == unquote(expected)
+    end
+  end
+
   test "a rehearsal without documents of its own reads production's", %{ctx: ctx} do
     assert titles(MongoDB.all({staging(), Book})) == ["Alpha", "Beta", "Gamma"]
     assert MongoDB.count({staging(), Book}) == 3

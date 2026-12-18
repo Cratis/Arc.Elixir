@@ -16,6 +16,41 @@ defmodule Cratis.Arc.LiveViewTest do
 
   @id "7f4d0f4e-0f4e-4d0f-8f4e-0f4e4d0f8f4e"
 
+  defmodule TenantAuthors do
+    use Cratis.Arc.ReadModel, model: ArcFixtures.Authors.Author
+
+    observe :authors, many: true, topics: ["authors"] do
+      {:ok, Enum.map(ArcFixtures.Store.all(), &%{&1 | name: "#{ctx.tenant}: #{&1.name}"})}
+    end
+  end
+
+  defmodule TenantAuthorsLive do
+    use Phoenix.LiveView
+    use Cratis.Arc.LiveView, application: ArcFixtures.App
+
+    def mount(_params, %{"mode" => mode}, socket) do
+      socket = socket |> assign(:mode, mode) |> assign(:arc_tenant, "socket-tenant")
+      opts = [tenant: "query-tenant"]
+
+      {:ok,
+       case mode do
+         :assign -> assign_observable(socket, :authors, TenantAuthors, :authors, %{}, opts)
+         :stream -> stream_observable(socket, :authors, TenantAuthors, :authors, %{}, opts)
+       end}
+    end
+
+    def render(assigns) do
+      ~H"""
+      <ul :if={@mode == :assign}>
+        <li :for={author <- @authors}>{author.name}</li>
+      </ul>
+      <ul :if={@mode == :stream} id="authors" phx-update="stream">
+        <li :for={{id, author} <- @streams.authors} id={id}>{author.name}</li>
+      </ul>
+      """
+    end
+  end
+
   setup do
     ArcFixtures.Store.put([%ArcFixtures.Authors.Author{id: @id, name: "Ada"}])
     :ok
@@ -41,6 +76,24 @@ defmodule Cratis.Arc.LiveViewTest do
     Cratis.Arc.Notifier.notify(ArcFixtures.App, "authors")
 
     assert eventually(fn -> render(view) =~ "Bob" end)
+  end
+
+  for mode <- [:assign, :stream] do
+    test "keeps the requested tenant on subsequent #{mode} updates" do
+      {:ok, view, html} =
+        live_isolated(build_conn(), TenantAuthorsLive, session: %{"mode" => unquote(mode)})
+
+      assert html =~ "query-tenant: Ada"
+
+      for name <- ["Grace", "Katherine"] do
+        ArcFixtures.Store.put([%ArcFixtures.Authors.Author{id: @id, name: name}])
+
+        assert eventually(fn ->
+                 Cratis.Arc.Notifier.notify(ArcFixtures.App, "authors")
+                 render(view) =~ "query-tenant: #{name}"
+               end)
+      end
+    end
   end
 
   test "validating a form shows the pipeline's errors on the field" do
