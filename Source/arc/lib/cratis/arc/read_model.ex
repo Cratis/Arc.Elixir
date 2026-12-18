@@ -185,6 +185,21 @@ defmodule Cratis.Arc.ReadModel do
     if length(Enum.uniq_by(markers, &Cratis.Arc.CallerIdentity.wire/1)) != length(markers),
       do: fail!(caller, query, hd(markers), "a caller-identity name is declared more than once")
 
+    # A query that takes a caller identity binds every argument by its one declared name.
+    if markers != [] do
+      declared
+      |> Enum.reject(fn {_param, type} -> match?({:caller_identity, _}, type) end)
+      |> Enum.group_by(fn {param, _} -> Cratis.Arc.CallerIdentity.wire(param) end)
+      |> Enum.find(fn {_wire, entries} -> length(entries) > 1 end)
+      |> case do
+        nil ->
+          :ok
+
+        {_wire, [{param, _} | _]} ->
+          fail!(caller, query, param, "its name is declared more than once")
+      end
+    end
+
     for {param, type} <- declared, mentions_caller_identity?(type) do
       case type do
         {:caller_identity, part} when part in [:id, :user_name] ->

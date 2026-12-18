@@ -197,8 +197,8 @@ defmodule Cratis.Arc.CallerIdentityTest do
       end
     end
 
-    test "the sub claim is trimmed, and the first value of a list is used" do
-      assert [%{"id" => "padded"}] =
+    test "the sub claim is injected exactly as it is, and the first value of a list is used" do
+      assert [%{"id" => "  padded "}] =
                get_query(:mine, "category=c", user("  padded ")) |> body() |> Map.fetch!("data")
 
       assert [%{"id" => "first"}] =
@@ -616,7 +616,9 @@ defmodule Cratis.Arc.CallerIdentityTest do
            "[user_id: :string, userId: {:caller_identity, :id}]"},
           {"a caller-identity name declared twice",
            "[a: {:caller_identity, :id}, a: {:caller_identity, :user_name}]"},
-          {"a wait key", "[wait_for_first_result: {:caller_identity, :id}]"}
+          {"a wait key", "[wait_for_first_result: {:caller_identity, :id}]"},
+          {"an argument declared twice beside a caller identity",
+           "[a: {:caller_identity, :id}, category: :string, category: :integer]"}
         ] do
       test "refuses #{label} at compile time, naming the parameter" do
         error = assert_raise CompileError, fn -> compile(unquote(params)) end

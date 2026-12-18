@@ -139,10 +139,9 @@ defmodule Cratis.Arc.CallerIdentity do
   defp claim(_principal, _type), do: nil
 
   defp clean(value) when is_binary(value) do
-    case String.trim(value) do
-      "" -> nil
-      trimmed -> trimmed
-    end
+    # Blank counts as missing; a present value is injected exactly as the claim carries it, so two
+    # different subjects ("alice" and " alice ") never become the same caller.
+    if String.trim(value) == "", do: nil, else: value
   end
 
   defp clean(_value), do: nil
