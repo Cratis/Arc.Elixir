@@ -66,7 +66,7 @@ function waitFor<T>(register: (resolve: (value: T) => void) => () => void, timeo
     });
 }
 
-test("Arc for Elixir serves the generated proxies", async (t) => {
+test("Arc for Elixir serves the generated proxies: commands", async (t) => {
     await t.test("a command executes and echoes the correlation id", async () => {
         const command = new RegisterAuthor();
         command.id = Guid.create();
@@ -111,7 +111,9 @@ test("Arc for Elixir serves the generated proxies", async (t) => {
         assert.equal(result.isAuthorized, false);
         assert.equal(result.isSuccess, false);
     });
+});
 
+test("Arc for Elixir serves the generated proxies: queries", async (t) => {
     await t.test("a query returns hydrated models", async () => {
         const result = await new AllAuthors().perform();
 
@@ -148,7 +150,9 @@ test("Arc for Elixir serves the generated proxies", async (t) => {
             Globals.queryHttpMethod = QueryHttpMethod.Get;
         }
     });
+});
 
+test("Arc for Elixir serves the generated proxies: observable queries", async (t) => {
     await t.test("an observable query pushes updates over the WebSocket hub", async () => {
         resetSharedMultiplexer();
         const query = new LiveAuthors();
@@ -217,7 +221,9 @@ test("Arc for Elixir serves the generated proxies", async (t) => {
             Globals.queryTransportMethod = QueryTransportMethod.WebSocket;
         }
     });
+});
 
+test("Arc for Elixir serves the generated proxies: delta mode", async (t) => {
     for (const [name, transport] of [
         ["WebSocket", QueryTransportMethod.WebSocket],
         ["SSE", QueryTransportMethod.ServerSentEvents],
@@ -253,7 +259,9 @@ test("Arc for Elixir serves the generated proxies", async (t) => {
             }
         });
     }
+});
 
+test("Arc for Elixir serves the generated proxies: identity", async (t) => {
     await t.test("an anonymous caller has no identity", async () => {
         IdentityProvider.clearCache();
         IdentityProvider.setOrigin(origin);

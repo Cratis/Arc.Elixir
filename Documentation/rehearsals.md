@@ -86,6 +86,16 @@ A request that asks for a rehearsal it may not use is refused with `403`, a JSON
 | `undeclared` | The application declares no such rehearsal, or the header names no possible rehearsal | |
 | `not-proven` | Behind AuthProxy, no v3 forwarded identity proof covers the header | |
 
+### Expecting a rehearsal
+
+A client can state the rehearsal it expects to run in with the `x-cratis-expected-rehearsal` header: a rehearsal name, or `production`. Arc checks it once the rehearsal is resolved and allowed, before the request is audited and before any handler runs. If it doesn't match, Arc refuses the request with `409 Conflict` and names the effective rehearsal, so a page loaded in one rehearsal never writes into another after a switch:
+
+```json
+{ "refusal": "rehearsal-mismatch", "effective": "production" }
+```
+
+Arc ignores case and surrounding whitespace when matching the value. Without the header, the request makes no claim and runs as before. An empty value or a header sent more than once is a mismatch. The header never selects a rehearsal; `x-cratis-rehearsal` does. A refused rehearsal still gets its `403` first. A mismatch on a WebSocket or Server-Sent Events request is refused before the socket upgrades or the stream opens.
+
 Development-host mode is off by default, even under Mix in `:dev`. Opt in for local development:
 
 ```elixir

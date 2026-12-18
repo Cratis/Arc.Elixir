@@ -11,7 +11,8 @@ defmodule Cratis.Arc.Upgrade.V2 do
     * `@query opts` / `@observe opts` before a `def name(args, ctx)` becomes
       `query :name, opts do ... end` / `observe :name, opts do ... end`. Arguments bound by
       another pattern than the declared parameters' names, or a context named other than `ctx`,
-      are matched at the start of the block.
+      are matched at the start of the block. Guarded and multi-clause queries are left for
+      manual migration.
     * The `types:` option of `use Cratis.Arc.ReadModel` is removed: the proxy reads field types
       from the model's Chronicle `schema`.
 
@@ -60,9 +61,10 @@ defmodule Cratis.Arc.Upgrade.V2 do
 
       use_node ->
         manual = multi_clause_queries(stmts)
+        {patches, guarded} = query_patches(stmts, source, manual)
 
-        {types_patch(use_node) ++ query_patches(stmts, source, manual),
-         notices(parts, manual) ++ types_notice(use_node, parts, source)}
+        {types_patch(use_node) ++ patches,
+         notices(parts, manual, guarded) ++ types_notice(use_node, parts, source)}
     end
   end
 
@@ -78,11 +80,15 @@ defmodule Cratis.Arc.Upgrade.V2 do
     |> Enum.map(&elem(&1, 0))
   end
 
-  defp notices(parts, manual) do
-    Enum.map(manual, fn name ->
-      "#{inspect(Module.concat(parts))}.#{name}: a query with more than one clause; " <>
-        "merge them into one query block"
-    end)
+  defp notices(parts, multi_clause, guarded) do
+    module = inspect(Module.concat(parts))
+
+    Enum.map(multi_clause, fn name ->
+      "#{module}.#{name}: a query with more than one clause; merge them into one query block"
+    end) ++
+      Enum.map(guarded, fn name ->
+        "#{module}.#{name}: a query with a guard; preserve it when migrating to a query block"
+      end)
   end
 
   defp query_name?(stmts, name) do
@@ -130,25 +136,32 @@ defmodule Cratis.Arc.Upgrade.V2 do
   defp key_name({:__block__, _, [key]}), do: key
   defp key_name(key), do: key
 
-  # Each @query/@observe attribute is removed and the def it annotates becomes the block.
+  # Each rewritable @query/@observe attribute is removed and its def becomes the block.
   defp query_patches(stmts, source, manual) do
-    stmts
-    |> Enum.with_index()
-    |> Enum.flat_map(fn
-      {{:@, _, [{attr, _, [opts]}]} = node, index} when attr in [:query, :observe] ->
-        case Enum.find(Enum.drop(stmts, index + 1), &match?({:def, _, _}, &1)) do
-          {:def, _, [head | _]} = definition ->
-            if name_of(head) in manual,
-              do: [],
-              else: [remove_lines(node), block(attr, opts, definition, source)]
+    {patches, guarded} =
+      stmts
+      |> Enum.with_index()
+      |> Enum.map_reduce([], fn
+        {{:@, _, [{attr, _, [opts]}]} = node, index}, guarded when attr in [:query, :observe] ->
+          case Enum.find(Enum.drop(stmts, index + 1), &match?({:def, _, _}, &1)) do
+            {:def, _, [head | _]} = definition ->
+              name = name_of(head)
 
-          nil ->
-            []
-        end
+              cond do
+                name in manual -> {[], guarded}
+                match?({:when, _, _}, head) -> {[], [name | guarded]}
+                true -> {[remove_lines(node), block(attr, opts, definition, source)], guarded}
+              end
 
-      _ ->
-        []
-    end)
+            nil ->
+              {[], guarded}
+          end
+
+        _, guarded ->
+          {[], guarded}
+      end)
+
+    {List.flatten(patches), guarded |> Enum.reverse() |> Enum.uniq()}
   end
 
   defp block(macro, opts, {:def, _, [head, [{_do, body}]]} = definition, source) do
@@ -176,7 +189,6 @@ defmodule Cratis.Arc.Upgrade.V2 do
     %{range: Sourceror.get_range(definition), change: text}
   end
 
-  defp head_parts({:when, _, [call, _guard]}), do: head_parts(call)
   defp head_parts({name, _, args}), do: {name, args}
 
   defp name_of({:when, _, [call, _]}), do: name_of(call)

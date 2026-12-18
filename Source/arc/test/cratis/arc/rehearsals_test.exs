@@ -388,6 +388,134 @@ defmodule Cratis.Arc.RehearsalsTest do
     end
   end
 
+  describe "expecting a rehearsal" do
+    @expected_rehearsal "x-cratis-expected-rehearsal"
+    @correlation "22222222-2222-4222-8222-222222222222"
+
+    for {expected, selected, effective} <- [
+          {" \t sTaGiNg \t ", "staging", "Staging"},
+          {"production", nil, nil}
+        ] do
+      test "a request runs when it expects #{effective || "production"}" do
+        start(development_host: unquote(selected != nil))
+
+        request =
+          me_conn()
+          |> as(visitor())
+          |> put_req_header(@expected_rehearsal, unquote(expected))
+          |> then(&if(unquote(selected), do: in_rehearsal(&1, unquote(selected)), else: &1))
+
+        assert {200, %{"rehearsal" => unquote(effective)}} = me(request)
+      end
+    end
+
+    for {claim, selected, values, effective} <- [
+          {"another rehearsal", "Staging", ["Demo"], "Staging"},
+          {"production within a rehearsal", "Staging", ["production"], "Staging"},
+          {"a rehearsal without selecting one", nil, ["Staging"], "production"},
+          {"an empty value", nil, [""], "production"},
+          {"only whitespace", nil, [" \t "], "production"},
+          {"the effective context twice", nil, ["production", "production"], "production"}
+        ] do
+      test "a command is refused before it runs or is audited when it expects #{claim}" do
+        start(development_host: true)
+        handler = {__MODULE__, self()}
+
+        :telemetry.attach(
+          handler,
+          [:arc, :command, :start],
+          fn _event, _measurements, metadata, pid -> send(pid, {:command_started, metadata}) end,
+          self()
+        )
+
+        on_exit(fn -> :telemetry.detach(handler) end)
+
+        request =
+          conn(:post, "/api/fleet/gated/dock", Jason.encode!(%{"vesselId" => "v"}))
+          |> as(visitor())
+          |> put_req_header("content-type", "application/json")
+          |> put_req_header("x-correlation-id", @correlation)
+          |> then(&if(unquote(selected), do: in_rehearsal(&1, unquote(selected)), else: &1))
+
+        headers = Enum.map(unquote(values), &{@expected_rehearsal, &1})
+        response = call(%{request | req_headers: headers ++ request.req_headers})
+
+        assert response.status == 409
+
+        assert Jason.decode!(response.resp_body) == %{
+                 "refusal" => "rehearsal-mismatch",
+                 "effective" => unquote(effective)
+               }
+
+        assert get_resp_header(response, "x-correlation-id") == [@correlation]
+        refute_received {:command_started, %{correlation_id: @correlation}}
+        refute_received {:audited, _}
+      end
+    end
+
+    test "a refused rehearsal gets its 403 before the expectation is checked" do
+      start(development_host: false)
+
+      response =
+        me_conn()
+        |> as(tester())
+        |> in_rehearsal("Staging")
+        |> put_req_header(@expected_rehearsal, "Demo")
+        |> call()
+
+      assert response.status == 403
+      assert Jason.decode!(response.resp_body) == %{"refusal" => "switching-not-allowed"}
+      assert_receive {:audited, %{action: :rehearsal_selection_refused, rehearsal: "Staging"}}
+    end
+
+    test "the mismatch preserves the refusal's no-store policy" do
+      start(switching: [allow_rehearsal_switching: true])
+
+      response =
+        conn(:get, "/.cratis/rehearsals/selectable?purpose=select")
+        |> as(tester())
+        |> put_req_header(@expected_rehearsal, "Staging")
+        |> call()
+
+      assert response.status == 409
+      assert get_resp_header(response, "cache-control") == ["no-store, private"]
+      assert get_resp_header(response, "content-type") == ["application/json; charset=utf-8"]
+    end
+
+    for {transport, path, headers} <- [
+          {"WebSocket", "/.cratis/queries/ws",
+           [
+             "connection: upgrade",
+             "upgrade: websocket",
+             "sec-websocket-version: 13",
+             "sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ=="
+           ]},
+          {"SSE", "/.cratis/queries/sse", ["accept: text/event-stream"]}
+        ] do
+      test "the #{transport} handshake is refused before it opens" do
+        start([])
+
+        server =
+          start_supervised!(
+            {Bandit, plug: {Cratis.Arc.Plug, application: @app}, port: 0, ip: :loopback}
+          )
+
+        {:ok, {ip, port}} = ThousandIsland.listener_info(server)
+        {:ok, socket} = :gen_tcp.connect(ip, port, [:binary, active: false, packet: :http_bin])
+
+        lines = [
+          "GET #{unquote(path)} HTTP/1.1",
+          "host: localhost",
+          "#{@expected_rehearsal}: Staging"
+        ]
+
+        :ok = :gen_tcp.send(socket, Enum.join(lines ++ unquote(headers), "\r\n") <> "\r\n\r\n")
+
+        assert {:ok, {:http_response, {1, 1}, 409, _}} = :gen_tcp.recv(socket, 0, 3_000)
+      end
+    end
+  end
+
   describe "on a production host reached directly" do
     defp refusal(conn), do: {conn.status, Jason.decode!(conn.resp_body)["refusal"]}
 

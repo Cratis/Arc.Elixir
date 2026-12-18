@@ -4,29 +4,31 @@
 defmodule Cratis.Arc.Rehearsals.Admission do
   @moduledoc false
 
-  # Admits a request into what it asked to run in: resolves the rehearsal and the overrides, decodes the
-  # overrides against the application's manifest, tags the request and audits what is not production as is.
+  # Admits a request into what it asked to run in: resolves the rehearsal, checks the caller's expectation,
+  # decodes the overrides against the application's manifest, tags the request and audits non-default contexts.
 
   require Logger
 
-  alias Cratis.Arc.Audit
+  alias Cratis.Arc.{Audit, Rehearsals}
   alias Cratis.Arc.Availability.Overrides
   alias Cratis.Arc.Rehearsals.{Context, Resolver}
 
   @spec admit(Plug.Conn.t(), module(), Cratis.Arc.Principal.t(), String.t() | nil, term()) ::
-          {:ok, Context.t()} | {:refused, Resolver.refusal()}
+          {:ok, Context.t()} | {:refused, Resolver.refusal()} | {:mismatch, String.t()}
   def admit(conn, app, principal, tenant, proof) do
     case Resolver.resolve(app, conn.req_headers, principal, proof, tenant) do
       {:ok, context, dropped?} ->
-        if dropped?,
-          do:
-            Logger.info(
-              "A request to '#{conn.request_path}' sent availability overrides it may not apply; they were dropped"
-            )
+        with :ok <- check_expectation(conn, context) do
+          if dropped?,
+            do:
+              Logger.info(
+                "A request to '#{conn.request_path}' sent availability overrides it may not apply; they were dropped"
+              )
 
-        context = decode(app, context)
-        admitted(app, context, principal, tenant)
-        {:ok, context}
+          context = decode(app, context)
+          admitted(app, context, principal, tenant)
+          {:ok, context}
+        end
 
       {:refused, refusal, requested} ->
         Logger.warning(
@@ -35,6 +37,23 @@ defmodule Cratis.Arc.Rehearsals.Admission do
 
         refused(app, principal, tenant, requested, refusal)
         {:refused, refusal}
+    end
+  end
+
+  defp check_expectation(conn, context) do
+    effective = Context.name(context) || "production"
+
+    case Plug.Conn.get_req_header(conn, Rehearsals.expected_rehearsal_header()) do
+      [] ->
+        :ok
+
+      [expected] ->
+        if String.downcase(String.trim(expected)) == String.downcase(effective),
+          do: :ok,
+          else: {:mismatch, effective}
+
+      _repeated ->
+        {:mismatch, effective}
     end
   end
 
