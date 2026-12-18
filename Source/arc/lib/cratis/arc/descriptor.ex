@@ -39,6 +39,7 @@ defmodule Cratis.Arc.Descriptor do
     :model,
     :queries,
     :availability,
+    routing: [],
     consumes: [],
     authorization: %{roles: [], policy: nil, allow_anonymous: false, authenticated?: false}
   ]

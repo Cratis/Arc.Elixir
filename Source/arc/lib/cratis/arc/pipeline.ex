@@ -195,7 +195,7 @@ defmodule Cratis.Arc.Pipeline do
         key -> command |> Map.get(key) |> key_to_source()
       end
 
-    case Cratis.Arc.Chronicle.append(events, default_source, ctx) do
+    case Cratis.Arc.Chronicle.append(events, default_source, ctx, descriptor.routing) do
       :ok -> %{base | response: response, events: List.wrap(events)}
       {:error, results} -> %{base | validation_results: results}
     end

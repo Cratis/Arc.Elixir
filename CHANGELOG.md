@@ -4,6 +4,7 @@
 
 ### Added
 
+- **Routing defaults for command events.** A command's `routing:` sets the event source type, stream type and id, subject and tags for immediate and scheduled events. An explicit value on a schedule overrides only that field. (#100)
 - **Find writes to a Chronicle-backed read model.** `mix arc.read_model_writes` (rule `ARCCHR0041`) in `cratis_arc_mongodb` reports a `Cratis.Arc.MongoDB` write to a model that a `Cratis.Chronicle.Projection` or `Cratis.Chronicle.Reducer` builds, because only that projection or reducer may change it. It reads source, needs no change in how you call the collection and fails unless `--warn` is given.
 - **LiveView streams from an observable query.** `Cratis.Arc.LiveView.stream_observable/6` keeps a Phoenix stream current: the first emission fills it and each change after that adds, updates in place and removes only the items that changed, and nothing is sent when nothing did. It names no store: `watch:` over MongoDB or Chronicle and `topics:` all drive it. A subscription sends changes with `transfer: :changes` (`{:arc_query_changes, id, change_set}`), and `Cratis.Arc.ChangeSet` is the one comparison the hubs and LiveView share.
 - **Read a Chronicle read model from MongoDB as it is.** In `cratis_arc_mongodb` a Chronicle read model module needs no `collection:`: its collection is its id, the container the kernel materializes it into, and its field types come from its `schema`.

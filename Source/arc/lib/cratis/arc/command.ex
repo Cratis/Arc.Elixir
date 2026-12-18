@@ -43,6 +43,9 @@ defmodule Cratis.Arc.Command do
   ## Declarations
 
     * `id:` option of `use` - an explicit, stable name for the command's route (optional; see below)
+    * `routing:` option of `use` - defaults for appended and scheduled events. It accepts
+      `event_source_type:`, `event_stream_type:`, `event_stream_id:`, `subject:` and `tags:`.
+      A schedule overrides only the fields it sets.
     * `authorize/1` and `allow_anonymous/0` - see `Cratis.Arc.Authorization`
     * `response/1` - the type returned to the client, for the generated proxy
 
@@ -78,6 +81,7 @@ defmodule Cratis.Arc.Command do
   @doc false
   defmacro __using__(opts) do
     id = Keyword.get(opts, :id)
+    routing = Keyword.get(opts, :routing, [])
 
     unless is_nil(id) or (is_binary(id) and id =~ ~r/\A[a-z0-9]+(-[a-z0-9]+)*\z/) do
       raise ArgumentError,
@@ -92,6 +96,7 @@ defmodule Cratis.Arc.Command do
 
       Module.register_attribute(__MODULE__, :arc_available, accumulate: true)
       @arc_command_name unquote(id)
+      @arc_routing unquote(routing)
       @arc_authorization nil
       @arc_response nil
       @before_compile Cratis.Arc.Command
@@ -146,6 +151,7 @@ defmodule Cratis.Arc.Command do
       fields: fields,
       response: response,
       key: key && key.name,
+      routing: Module.get_attribute(env.module, :arc_routing),
       availability:
         env.module
         |> Module.get_attribute(:arc_available)

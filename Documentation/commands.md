@@ -89,9 +89,26 @@ Only `handle/2` is required. The order is validate, `provide/2`, then `handle/2`
 
 A command either records what happened or is rejected. Prefer `{:append, …}` for state changes; `{:ok, response}` is for the rare command with nothing to record.
 
+### Routing a command's events
+
+Set routing once on the command. Supply any of the five defaults the command needs:
+
+```elixir
+use Cratis.Arc.Command,
+  routing: [
+    event_source_type: "Accounts",
+    event_stream_type: "Trials",
+    event_stream_id: "trial-history",
+    subject: "trial-contact",
+    tags: ["trial"]
+  ]
+```
+
+Arc applies these defaults to immediate events. The event source id still comes from the command's key or the explicit source on the event.
+
 ### Scheduling together with an append
 
-A command that records a fact and the moment it ends makes two changes that belong together. Return both: `Cratis.Arc.Schedule.append/3,4`
+A command that records a fact and the moment it ends makes two changes that belong together. Return both: `Cratis.Arc.Schedule.append/3,4,5`
 names an event for Chronicle to append when it is due, beside the events to append now.
 
 ```elixir
@@ -106,6 +123,10 @@ def handle(%__MODULE__{id: id, days: days}, _ctx) do
    ]}
 end
 ```
+
+Schedules inherit the command's `routing:` defaults. An explicit value on a schedule wins for that field only. For example,
+`Schedule.append(key, ends, event, event_stream_type: "TrialExpirations")` uses the command's key and overrides the stream type;
+`Schedule.append(key, ends, id, event, event_stream_type: "TrialExpirations")` also sets the source id explicitly.
 
 Arc sends the events and the schedules in one append and Chronicle commits them in one transaction: either both exist or neither does, so a
 refused event never leaves a schedule behind and a crash never leaves a fact that never ends. A refused schedule (an unregistered type,

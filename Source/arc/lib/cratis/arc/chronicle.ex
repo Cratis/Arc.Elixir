@@ -27,23 +27,27 @@ defmodule Cratis.Arc.Chronicle do
     ScheduledEvent
   }
 
+  @routing_fields [:event_source_type, :event_stream_type, :event_stream_id, :subject, :tags]
+
   @doc """
-  Appends `events` for a command whose key is `default_source`.
+  Appends `events` for a command whose key is `default_source`, with optional command `routing` defaults.
 
   Returns `:ok` or `{:error, results}`.
   """
   @spec append(term(), String.t() | nil, Context.t()) ::
           :ok | {:error, [Cratis.Arc.ValidationResult.t()]}
-  def append(events, default_source, %Context{} = ctx) do
-    {schedules, events} = events |> List.wrap() |> Enum.split_with(&match?(%Schedule{}, &1))
+  @spec append(term(), String.t() | nil, Context.t(), keyword()) ::
+          :ok | {:error, [Cratis.Arc.ValidationResult.t()]}
+  def append(events, default_source, %Context{} = ctx, routing \\ []) do
+    routing = Keyword.take(routing, @routing_fields)
 
-    case schedules do
-      [] -> append_events(events, default_source, ctx)
-      _ -> append_with_schedules(events, schedules, default_source, ctx)
+    case events |> List.wrap() |> Enum.split_with(&match?(%Schedule{}, &1)) do
+      {[], events} -> append_events(events, default_source, ctx, routing)
+      batch -> append_with_schedules(batch, default_source, ctx, routing)
     end
   end
 
-  defp append_events(events, default_source, ctx) do
+  defp append_events(events, default_source, ctx, routing) do
     events
     |> Enum.reduce_while({:ok, []}, fn event, {:ok, acc} ->
       case target(event, default_source) do
@@ -57,15 +61,15 @@ defmodule Cratis.Arc.Chronicle do
 
       {:ok, pairs} ->
         Cratis.Arc.Chronicle.Rehearsals.ensure_registered(ctx)
-        pairs |> Enum.reverse() |> group() |> append_groups(ctx)
+        pairs |> Enum.reverse() |> group() |> append_groups(ctx, routing)
     end
   end
 
   # Events and schedules go in one append, which Chronicle commits in one transaction. The append is for one
   # event log, so the events and the schedules are sent together whatever their event sources are.
-  defp append_with_schedules(events, schedules, default_source, ctx) do
-    with {:ok, entries} <- entries(events, default_source),
-         {:ok, scheduled} <- scheduled(schedules, default_source) do
+  defp append_with_schedules({schedules, events}, default_source, ctx, routing) do
+    with {:ok, entries} <- entries(events, default_source, routing),
+         {:ok, scheduled} <- scheduled(schedules, default_source, routing) do
       Cratis.Arc.Chronicle.Rehearsals.ensure_registered(ctx)
 
       case EventLog.append_many_with_schedules(entries, scheduled, options(ctx)) do
@@ -89,11 +93,14 @@ defmodule Cratis.Arc.Chronicle do
     end
   end
 
-  defp entries(events, default_source) do
+  defp entries(events, default_source, routing) do
     Enum.reduce_while(events, {:ok, []}, fn event, {:ok, acc} ->
       case target(event, default_source) do
         {:ok, {source, event}} ->
-          {:cont, {:ok, [%EventForEventSourceId{event_source_id: source, event: event} | acc]}}
+          entry =
+            struct(EventForEventSourceId, [event_source_id: source, event: event] ++ routing)
+
+          {:cont, {:ok, [entry | acc]}}
 
         :error ->
           {:halt, :no_source}
@@ -105,14 +112,18 @@ defmodule Cratis.Arc.Chronicle do
     end)
   end
 
-  defp scheduled(schedules, default_source) do
+  defp scheduled(schedules, default_source, routing) do
     Enum.reduce_while(schedules, {:ok, []}, fn %Schedule{} = schedule, {:ok, acc} ->
       case schedule_source(schedule, default_source) do
         nil ->
           {:halt, :no_source}
 
         source ->
-          scheduled = ScheduledEvent.new(schedule.key, schedule.due, source, schedule.event)
+          entry_opts = Keyword.merge(routing, Keyword.take(schedule.routing, @routing_fields))
+
+          scheduled =
+            ScheduledEvent.new(schedule.key, schedule.due, source, schedule.event, entry_opts)
+
           {:cont, {:ok, [scheduled | acc]}}
       end
     end)
@@ -168,9 +179,9 @@ defmodule Cratis.Arc.Chronicle do
     |> Enum.map(fn chunk -> {elem(hd(chunk), 0), Enum.map(chunk, &elem(&1, 1))} end)
   end
 
-  defp append_groups(groups, ctx) do
+  defp append_groups(groups, ctx, routing) do
     Enum.reduce_while(groups, :ok, fn {source, events}, :ok ->
-      case append_group(source, events, options(ctx)) do
+      case append_group(source, events, routing ++ options(ctx)) do
         {:ok, _result} -> {:cont, :ok}
         {:error, %AppendResult{} = result} -> {:halt, {:error, violations(result)}}
         {:error, reason} -> {:halt, {:error, [failure(reason)]}}
