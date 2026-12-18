@@ -161,50 +161,59 @@ defmodule Cratis.Arc.Plug.HubSession do
         {[error(query_id, "Unknown query '#{request["queryName"]}'.")], state}
 
       {:ok, {descriptor, query}} ->
-        arguments = request["arguments"] || %{}
+        # The caller is identified before the paging, sorting and wait keys of the request are read.
+        if Cratis.Arc.CallerIdentity.identified?(query, ctx) do
+          begin_subscription(state, {query_id, revision}, request, ctx, {descriptor, query})
+        else
+          {[message("Unauthorized", with_revision(%{"queryId" => query_id}, revision))],
+           remember(state, query_id, revision)}
+        end
+    end
+  end
 
-        opts = [
-          page: request["page"],
-          page_size: request["pageSize"],
-          sort_by: request["sortBy"],
-          sort_direction:
-            if(String.downcase(to_string(request["sortDirection"])) in ["desc", "descending"],
-              do: :desc,
-              else: :asc
-            )
-        ]
+  defp begin_subscription(state, {query_id, revision}, request, ctx, {descriptor, query}) do
+    arguments = request["arguments"] || %{}
 
-        spec = %{
-          owner: self(),
-          id: query_id,
-          descriptor: descriptor,
-          query: query,
-          args: arguments,
-          ctx: ctx,
-          opts: opts
+    opts = [
+      page: request["page"],
+      page_size: request["pageSize"],
+      sort_by: request["sortBy"],
+      sort_direction:
+        if(String.downcase(to_string(request["sortDirection"])) in ["desc", "descending"],
+          do: :desc,
+          else: :asc
+        )
+    ]
+
+    spec = %{
+      owner: self(),
+      id: query_id,
+      descriptor: descriptor,
+      query: query,
+      args: arguments,
+      ctx: ctx,
+      opts: opts
+    }
+
+    case Subscription.start(state.app, spec) do
+      {:ok, pid} ->
+        subscription = %{
+          pid: pid,
+          revision: revision,
+          mode: mode(request["transferMode"]),
+          ordered?: ChangeSet.ordered?(opts),
+          previous: nil
         }
 
-        case Subscription.start(state.app, spec) do
-          {:ok, pid} ->
-            subscription = %{
-              pid: pid,
-              revision: revision,
-              mode: mode(request["transferMode"]),
-              ordered?: ChangeSet.ordered?(opts),
-              previous: nil
-            }
+        {[], put_in(state.subscriptions[query_id], subscription) |> remember(query_id, revision)}
 
-            {[],
-             put_in(state.subscriptions[query_id], subscription) |> remember(query_id, revision)}
-
-          {:error, reason} ->
-            {[
-               error(
-                 query_id,
-                 "The subscription could not be started: #{inspect(reason)}. Is the Arc application started?"
-               )
-             ], state}
-        end
+      {:error, reason} ->
+        {[
+           error(
+             query_id,
+             "The subscription could not be started: #{inspect(reason)}. Is the Arc application started?"
+           )
+         ], state}
     end
   end
 

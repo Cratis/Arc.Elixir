@@ -148,6 +148,23 @@ result.data
 
 The result is a `Cratis.Arc.QueryResult`; `Cratis.Arc.QueryResult.to_wire/1` is the HTTP envelope, documented field by field in [Result envelopes](results.md).
 
+## Scope a query to the caller
+
+A parameter typed `{:caller_identity, part}` is filled from the authenticated caller and never from the request:
+
+```elixir
+query :my_orders, params: [user_id: {:caller_identity, :id}, status: :string] do
+  {:ok, Orders.for_user(user_id, status)}
+end
+```
+
+- `{:caller_identity, :id}` is the `sub` claim (never `principal.id`); `{:caller_identity, :user_name}` is `preferred_username`, falling back to the principal's name. Values are trimmed, and a blank value counts as missing.
+- The parameter is not a request argument: it is not bound or validated, and it is absent from the structure and the generated proxies. A request value under its name, in any casing, is silently dropped before filters, availability and the query see the arguments.
+- A caller without a usable identity (anonymous, not authenticated, or a missing claim) is not authorized: HTTP `403` with `isAuthorized: false`, before paging or argument validation, so a missing argument or a malformed `page` is still `403`. The query does not run. Server-Sent Events and WebSocket subscriptions are refused with `403` before they open, and a hub subscription is answered `Unauthorized`.
+- Any other declaration (an unknown part, options, a marker nested in a list or an optional), or a name Arc reads from the request itself (`page`, `pageSize`, `sortBy`, `sortDirection`, `waitForFirstResult`, the culture hint, the tenant query parameter) is refused at compile time or when the application registers.
+
+See [Authorization and identity](authorization-and-identity.md#scope-a-query-to-the-caller).
+
 ## Next steps
 
 - [LiveView](live-view.md) keeps an assign, or a stream that is sent only the changes, current from an observable query.

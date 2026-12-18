@@ -50,6 +50,18 @@ Arc finds role modules where it finds commands and read models. A role without a
 
 `GET /.cratis/authorization` answers the declared roles, ordered by name, with their `description`, `carries`, `operatorOnly` and `systemOwner`, and the `roles`, `policies` and `allowsAnonymous` of every command and query, in the shape of Arc on .NET. A role that an operation names without a declaration is in it with an empty description. A role declared twice with different content, one that carries itself and one with a blank name raise.
 
+## Scope a query to the caller
+
+To return only what belongs to the caller, declare the caller as a query parameter instead of reading an argument:
+
+```elixir
+query :my_orders, params: [user_id: {:caller_identity, :id}] do
+  {:ok, Orders.for_user(user_id)}
+end
+```
+
+Arc fills `user_id` from the `sub` claim of the principal that authorization used (the represented user in an on-behalf session, never the actor). `{:caller_identity, :user_name}` reads `preferred_username` and falls back to the principal's name. A request cannot set it: a value sent under that name is ignored. A caller that is anonymous, not authenticated, or has no such claim is refused with `403` and the query does not run, on every transport. See [Queries](queries.md#scope-a-query-to-the-caller).
+
 ## Policies
 
 A policy is a module that decides from the full context. Register it by name on the application.

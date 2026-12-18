@@ -194,6 +194,7 @@ defmodule Cratis.Arc.Application do
     Cratis.Arc.Tenancy.validate!(config)
     Cratis.Arc.Switching.validate!(config)
     descriptors = discover(config)
+    Cratis.Arc.CallerIdentity.validate_tenancy!(descriptors, config)
     commands = Enum.filter(descriptors, &(&1.kind == :command))
     read_models = Enum.filter(descriptors, &(&1.kind == :read_model))
     opts = [route_prefix: config[:route_prefix], segments_to_skip: config[:segments_to_skip]]

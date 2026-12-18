@@ -31,7 +31,15 @@ defmodule Cratis.Arc.Plug do
 
   import Plug.Conn
 
-  alias Cratis.Arc.{CommandResult, Descriptor, Localization, QueryResult, Validation}
+  alias Cratis.Arc.{
+    CallerIdentity,
+    CommandResult,
+    Descriptor,
+    Localization,
+    QueryResult,
+    Validation
+  }
+
   alias Cratis.Arc.Plug.Localization, as: RequestLocalization
   alias Cratis.Arc.Plug.{Introspection, Request}
 
@@ -107,6 +115,10 @@ defmodule Cratis.Arc.Plug do
   defp query(conn, app, {descriptor, query}) do
     with_context(conn, app, fn conn, ctx ->
       cond do
+        query.observable? and (websocket?(conn) or event_stream?(conn)) and
+            not CallerIdentity.identified?(query, ctx) ->
+          refuse_unidentified(conn, ctx)
+
         query.observable? and websocket?(conn) ->
           upgrade_direct(conn, %{app: app, descriptor: descriptor, query: query, ctx: ctx})
 
@@ -126,26 +138,38 @@ defmodule Cratis.Arc.Plug do
               respond(conn, QueryResult.status(result), QueryResult.to_wire(result))
 
             {:error, conn, message, detail, args} ->
-              localized? = Localization.descriptors_enabled?(ctx)
-
-              reason =
-                if localized? and detail in ["Arc.PageMin", "Arc.PageSizeMin"],
-                  do: "rule",
-                  else: "malformedRequest"
-
-              finding =
-                Validation.error(message, [], reason: reason)
-                |> Validation.framework(localized?, detail, args)
-
-              result = %QueryResult{
-                correlation_id: ctx.correlation_id,
-                validation_results: [finding]
-              }
-
-              respond(conn, 400, QueryResult.to_wire(result))
+              # An unidentified caller is refused before the paging or body is judged: 403, not 400.
+              if CallerIdentity.identified?(query, ctx),
+                do: bad_query(conn, ctx, message, detail, args),
+                else: refuse_unidentified(conn, ctx)
           end
       end
     end)
+  end
+
+  defp bad_query(conn, ctx, message, detail, args) do
+    localized? = Localization.descriptors_enabled?(ctx)
+
+    reason =
+      if localized? and detail in ["Arc.PageMin", "Arc.PageSizeMin"],
+        do: "rule",
+        else: "malformedRequest"
+
+    finding =
+      Validation.error(message, [], reason: reason)
+      |> Validation.framework(localized?, detail, args)
+
+    result = %QueryResult{
+      correlation_id: ctx.correlation_id,
+      validation_results: [finding]
+    }
+
+    respond(conn, 400, QueryResult.to_wire(result))
+  end
+
+  defp refuse_unidentified(conn, ctx) do
+    result = %QueryResult{correlation_id: ctx.correlation_id, authorized?: false}
+    respond(conn, QueryResult.status(result), QueryResult.to_wire(result))
   end
 
   @reserved ~w(page pagesize sortby sortdirection waitforfirstresult waitforfirstresulttimeout)

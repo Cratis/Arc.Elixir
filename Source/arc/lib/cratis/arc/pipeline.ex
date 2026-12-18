@@ -233,6 +233,9 @@ defmodule Cratis.Arc.Pipeline do
   defp run_query(descriptor, query, raw_args, ctx, opts) do
     base = %QueryResult{correlation_id: ctx.correlation_id}
 
+    # A request never sets a caller-identity parameter: drop it before anything reads the arguments.
+    raw_args = Cratis.Arc.CallerIdentity.strip(query, raw_args)
+
     with_logger_metadata(ctx, fn ->
       with :ok <-
              available(
@@ -240,8 +243,10 @@ defmodule Cratis.Arc.Pipeline do
                base
              ),
            :ok <- authorize_query(query.authorization, ctx, base),
+           {:ok, identity} <- caller_identity(query, ctx, base),
            :ok <- filter(Cratis.Arc.Filter.run_query(ctx, descriptor, query), base),
            {:ok, args} <- bind_arguments(query, raw_args, ctx, base) do
+        args = Map.merge(args, identity)
         ctx = %{ctx | query: Map.new(opts)}
 
         case apply(descriptor.module, query.name, [args, ctx]) do
@@ -277,6 +282,13 @@ defmodule Cratis.Arc.Pipeline do
     case Cratis.Arc.Authorization.check(requirement, ctx, :query) do
       :ok -> :ok
       {:error, _} -> {:halt, %{base | authorized?: false}}
+    end
+  end
+
+  defp caller_identity(query, ctx, base) do
+    case Cratis.Arc.CallerIdentity.resolve(query, ctx) do
+      {:ok, identity} -> {:ok, identity}
+      :error -> {:halt, %{base | authorized?: false}}
     end
   end
 
