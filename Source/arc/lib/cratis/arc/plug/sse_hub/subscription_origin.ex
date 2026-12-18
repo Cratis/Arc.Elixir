@@ -14,7 +14,7 @@ defmodule Cratis.Arc.Plug.SseHub.SubscriptionOrigin do
   end
 
   defp trusted_origin?(conn, origin, allowed_origins) do
-    allowed = for entry <- allowed_origins, is_binary(entry), do: String.trim(entry)
+    allowed = for entry <- List.wrap(allowed_origins), is_binary(entry), do: String.trim(entry)
 
     "*" in allowed or
       case normalize(origin) do
