@@ -9,6 +9,7 @@ defmodule Cratis.Arc.MongoDB.NamingPolicyTest do
   defmodule Library.Book, do: defstruct([:id])
   defmodule Library.Family, do: defstruct([:id])
   defmodule Library.ShipStatus, do: defstruct([:id])
+  defmodule Library.APIKey, do: defstruct([:id])
 
   describe "pluralizing" do
     for {word, plural} <- [
@@ -49,6 +50,14 @@ defmodule Cratis.Arc.MongoDB.NamingPolicyTest do
       policy = NamingPolicy.resolve(:camel_case)
       assert policy.property_name("display_name") == "displayName"
       assert policy.collection_name(Library.ShipStatus) == "shipStatuses"
+    end
+
+    for {pluralize, expected} <- [{true, "APIKeys"}, {false, "APIKey"}] do
+      test "camel case preserves a leading acronym with pluralize: #{pluralize}" do
+        policy = NamingPolicy.resolve({:camel_case, pluralize: unquote(pluralize)})
+
+        assert policy.collection_name(Library.APIKey) == unquote(expected)
+      end
     end
 
     test "snake case" do

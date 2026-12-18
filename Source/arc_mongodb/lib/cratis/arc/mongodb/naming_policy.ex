@@ -84,14 +84,16 @@ defmodule Cratis.Arc.MongoDB.NamingPolicy.CamelCase do
   def property_name(name), do: Cratis.Arc.Naming.camel(name)
 
   @impl true
-  def collection_name(module) do
-    {first, rest} =
-      module
-      |> Cratis.Arc.MongoDB.NamingPolicy.type_name()
-      |> Cratis.Arc.MongoDB.Pluralizer.pluralize()
-      |> String.split_at(1)
+  def collection_name(module), do: collection_name(module, true)
 
-    String.downcase(first) <> rest
+  @doc false
+  @spec collection_name(module(), boolean()) :: String.t()
+  def collection_name(module, pluralize?) do
+    name = Cratis.Arc.MongoDB.NamingPolicy.type_name(module)
+    name = if pluralize?, do: Cratis.Arc.MongoDB.Pluralizer.pluralize(name), else: name
+
+    # Fundamentals' ToCamelCase only lowercases an initial capital not followed by another capital.
+    Regex.replace(~r/\A\p{Lu}(?!\p{Lu})/u, name, &String.downcase/1)
   end
 end
 
@@ -130,10 +132,8 @@ defmodule Cratis.Arc.MongoDB.NamingPolicy.Singular.CamelCase do
   def property_name(name), do: Cratis.Arc.MongoDB.NamingPolicy.CamelCase.property_name(name)
 
   @impl true
-  def collection_name(module) do
-    {first, rest} = module |> Cratis.Arc.MongoDB.NamingPolicy.type_name() |> String.split_at(1)
-    String.downcase(first) <> rest
-  end
+  def collection_name(module),
+    do: Cratis.Arc.MongoDB.NamingPolicy.CamelCase.collection_name(module, false)
 end
 
 defmodule Cratis.Arc.MongoDB.NamingPolicy.Singular.SnakeCase do

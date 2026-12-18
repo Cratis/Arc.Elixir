@@ -3,6 +3,12 @@ title: Upgrading
 description: Upgrade Arc for Elixir to 2.0 with mix arc.upgrade, which turns @query and @observe functions into query and observe blocks and moves to Chronicle 5.0.
 ---
 
+## MongoDB collection names that start with an acronym
+
+The `:camel_case` naming policy now preserves names that start with two uppercase letters, matching .NET. For example, `APIKey` now uses `APIKeys` instead of `aPIKeys`. With `pluralize: false`, it uses `APIKey` instead of `aPIKey`.
+
+The upgrade does not rename collections. If you already have data under an old derived name, either rename the collection in each affected tenant database before switching to the new name, or set `collection:` on the document to keep using the old name. Existing explicit collection names and Chronicle read models stored under their Chronicle IDs are unaffected.
+
 ## Upgrading to 2.0
 
 Arc 2.0 declares queries with `query` and `observe` blocks instead of the `@query` and `@observe` attributes, reads the field types of the generated TypeScript from the model's Chronicle `schema` instead of the `types:` option, and requires Chronicle for Elixir 5.0. `mix arc.upgrade` rewrites an existing application for both Arc and Chronicle.
