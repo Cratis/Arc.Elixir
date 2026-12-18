@@ -239,6 +239,8 @@ defmodule Cratis.Arc.SseHubTest do
           {"a configured origin despite cross-site fetch metadata",
            [{"origin", "https://other.example"}, {"sec-fetch-site", "cross-site"}],
            [" HTTPS://OTHER.EXAMPLE:443/ "]},
+          {"a matching bare-string origin", [{"origin", "https://other.example"}],
+           "https://other.example"},
           {"a wildcard-configured origin", [{"origin", "https://other.example"}], [" * "]},
           {"no origin with same-site fetch metadata", [{"sec-fetch-site", "same-site"}], nil}
         ] do
@@ -258,6 +260,17 @@ defmodule Cratis.Arc.SseHubTest do
                  "payload" => %{"data" => [%{"name" => "Ada"}, %{"name" => "Bob"}]}
                } = next_event(socket)
       end
+    end
+
+    test "rejects an unlisted origin with a bare-string allowlist", %{port: port} do
+      configure(allowed_websocket_origins: "https://other.example")
+
+      refuses(
+        port,
+        initial_path(encode(initial_request())),
+        [{"origin", "https://untrusted.example"}],
+        403
+      )
     end
 
     test "wildcard configuration still rejects cross-site fetches without Origin", %{port: port} do
