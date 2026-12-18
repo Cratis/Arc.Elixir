@@ -42,12 +42,13 @@ end
 defmodule Cratis.Arc.Identity.Details do
   @moduledoc """
   The result of an identity details provider, when it needs more than `{:ok, details}`:
-  whether the user may enter the application at all, and the details to show.
+  whether the user may enter the application at all, the details to show, and any additional
+  display-only roles. These roles appear only in a successful identity result, not in the principal.
   """
 
-  defstruct authorized?: true, details: %{}
+  defstruct authorized?: true, details: %{}, roles: []
 
-  @type t :: %__MODULE__{authorized?: boolean(), details: term()}
+  @type t :: %__MODULE__{authorized?: boolean(), details: term(), roles: [String.t() | nil] | nil}
 end
 
 defmodule Cratis.Arc.Identity.Result do
@@ -99,7 +100,7 @@ defmodule Cratis.Arc.Identity.Provider do
 
     * `{:ok, details}` - the user may enter; `details` is a map or a `Cratis.Arc.Schema` struct
     * `{:unauthorized, details}` - the user is authenticated but may not use the application (403)
-    * a `Cratis.Arc.Identity.Details` struct, equivalent to the above
+    * a `Cratis.Arc.Identity.Details` struct, which may also include display-only roles
 
   Use `use Cratis.Arc.Identity.Provider, details: MyApp.Details` to declare the details type; Arc
   discovers the provider from its application modules. At most one provider may exist per
@@ -226,7 +227,7 @@ defmodule Cratis.Arc.Identity do
     * otherwise - 200 with `{id, name, isAuthenticated, isAuthorized, roles, details}`
   """
 
-  alias Cratis.Arc.Identity.{Context, Result}
+  alias Cratis.Arc.Identity.{Context, Details, Result}
   alias Cratis.Arc.Principal
 
   @doc """
@@ -251,16 +252,16 @@ defmodule Cratis.Arc.Identity do
       tenant: Keyword.get(opts, :tenant)
     }
 
-    {authorized?, details} =
+    %Details{authorized?: authorized?, details: details, roles: roles} =
       case provider(application) do
-        nil -> {true, %{}}
+        nil -> %Details{}
         provider -> normalize(provider.details(context))
       end
 
     %Result{
       id: context.id,
       name: context.name,
-      roles: principal.roles,
+      roles: if(authorized?, do: display_roles(principal.roles, roles), else: principal.roles),
       details: details,
       authenticated?: true,
       authorized?: authorized?
@@ -271,11 +272,17 @@ defmodule Cratis.Arc.Identity do
   @spec provider(module()) :: module() | nil
   def provider(application), do: Cratis.Arc.Application.state(application).identity_provider
 
-  defp normalize({:ok, details}), do: {true, details}
-  defp normalize({:unauthorized, details}), do: {false, details}
+  defp normalize({:ok, details}), do: %Details{details: details}
+  defp normalize({:unauthorized, details}), do: %Details{authorized?: false, details: details}
+  defp normalize(%Details{} = details), do: details
 
-  defp normalize(%Cratis.Arc.Identity.Details{authorized?: authorized?, details: details}),
-    do: {authorized?, details}
+  defp display_roles(principal_roles, details_roles) do
+    (principal_roles ++ (details_roles || []))
+    |> Enum.reject(&(is_nil(&1) or String.trim(&1) == ""))
+    |> Enum.uniq()
+    # .NET ordinal order compares UTF-16 code units, not UTF-8 bytes.
+    |> Enum.sort_by(&:unicode.characters_to_binary(&1, :utf8, {:utf16, :big}))
+  end
 
   defp claims(%Principal{} = principal) do
     claim_pairs =
