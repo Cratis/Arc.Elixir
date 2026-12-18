@@ -209,9 +209,13 @@ defmodule Cratis.Arc.MongoDB do
     |> Enum.map(&Codec.from_document(&1, c.document, c.policy))
   end
 
-  # The collation of a call: its own `:collation` (even `nil`), else the application's.
-  defp collation(c, opts),
-    do: if(Keyword.has_key?(opts, :collation), do: opts[:collation], else: c.collation)
+  defp collation(c, opts) do
+    case Keyword.get(opts, :collation, c.collation) do
+      # Omitting the option would inherit the collection's default collation.
+      nil -> %{locale: "simple"}
+      collation -> collation
+    end
+  end
 
   # An aggregation over the overlay of a collection: its stages, then `stages`.
   defp overlaid(c, stages, collation) do
