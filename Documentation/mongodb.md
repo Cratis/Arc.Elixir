@@ -45,7 +45,7 @@ What it does not have is listed in [Limits and gaps](limits-and-gaps.md): conven
 There is no container. A service you would inject there is a process or a value you pass here: the client is `{Cratis.Arc.MongoDB, application: MyApp.Arc}` among the children, started after the Arc application; the options are `config :my_app, MyApp.Arc, mongodb: [...]` (read from the environment in `config/runtime.exs`); the strategies (database naming, server, connection) are modules you name in the options; and the scope of the request is the context you pass, `{ctx, Document}`. For a test, give the application a database of its own (`Cratis.Arc.MongoDB.Test.unique_database/1`).
 
 ```elixir
-{:cratis_arc_mongodb, "~> 0.0"}
+{:cratis_arc_mongodb, "~> 2.11"}
 ```
 
 Describe the connection on the application, in the showcase sample's `config/runtime.exs`:
