@@ -99,19 +99,27 @@ defmodule Cratis.Arc.Switching do
   # their role. `nil` is unset. Anything else cannot be read: the caller decides what that means.
   @spec parse_roles(term()) :: {:ok, [String.t()]} | :error
   defp parse_roles(nil), do: {:ok, []}
-  defp parse_roles(roles) when is_binary(roles), do: roles |> String.split(",") |> parse_roles()
 
-  defp parse_roles(roles) when is_list(roles) do
-    if Enum.all?(roles, &role_name?/1) do
-      {:ok, roles |> Enum.map(&(&1 |> to_string() |> String.trim())) |> Enum.reject(&(&1 == ""))}
-    else
-      :error
-    end
+  defp parse_roles(roles) when is_binary(roles) do
+    if String.valid?(roles), do: roles |> String.split(",") |> parse_roles(), else: :error
   end
 
+  defp parse_roles(roles) when is_list(roles), do: parse_role_list(roles, [])
   defp parse_roles(_other), do: :error
 
-  defp role_name?(role) when is_binary(role), do: true
+  # Walks the list itself, so an improper list is `:error` and never raises.
+  defp parse_role_list([], acc),
+    do: {:ok, acc |> Enum.reverse() |> Enum.reject(&(&1 == ""))}
+
+  defp parse_role_list([role | rest], acc) do
+    if role_name?(role),
+      do: parse_role_list(rest, [role |> to_string() |> String.trim() | acc]),
+      else: :error
+  end
+
+  defp parse_role_list(_improper_tail, _acc), do: :error
+
+  defp role_name?(role) when is_binary(role), do: String.valid?(role)
   defp role_name?(role) when is_atom(role), do: role not in [nil, true, false]
   defp role_name?(_other), do: false
 
