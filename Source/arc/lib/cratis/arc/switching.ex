@@ -26,7 +26,7 @@ defmodule Cratis.Arc.Switching do
 
   | Option | Default | Meaning |
   | --- | --- | --- |
-  | `:rehearsal_roles` | `[]` | Roles, as a list or a comma-separated string (entries trimmed, blanks dropped). Outside a development host a caller who passes the lock and the policy must also hold one of them, else it is refused as `:not_permitted`. They only narrow: they never open a rehearsal the policy refuses. No roles adds no requirement |
+  | `:rehearsal_roles` | `[]` | Roles, as a list of strings or atoms (`:Ops` is `"Ops"`) or a comma-separated string (entries trimmed, blanks dropped; `nil`, or only blanks, adds no requirement; any other value stops the application from starting; names are matched exactly, as `authorize roles:` does). Outside a development host a caller who passes the lock and the policy must also hold one of them, else it is refused as `:not_permitted`. They only narrow: they never open a rehearsal the policy refuses. No roles adds no requirement |
   | `:override_permission` | `:none` | Ignored. Overrides are declared on the rehearsal |
   | `:override_roles` | `[]` | Ignored. Overrides are declared on the rehearsal |
 
@@ -61,19 +61,30 @@ defmodule Cratis.Arc.Switching do
   end
 
   @doc false
+  # `rehearsal_roles` must be readable, or the application does not start: a restriction that cannot be read must
+  # not silently become no restriction. The override settings are ignored, so they never raise.
   @spec validate!(keyword()) :: :ok
   def validate!(config) do
     switching = Keyword.get(config, :switching) || []
 
-    permission = Keyword.get(switching, :override_permission, :none)
-    roles = Keyword.get(switching, :override_roles, [])
+    with :error <- parse_roles(Keyword.get(switching, :rehearsal_roles)) do
+      raise ArgumentError,
+            "The switching option :rehearsal_roles must be a list of role names (strings or atoms) or a " <>
+              "comma-separated string, got: #{inspect(Keyword.get(switching, :rehearsal_roles))}"
+    end
 
-    if permission not in [:none, "none", nil] or normalize_roles(roles) != [] do
+    permission = Keyword.get(switching, :override_permission)
+    roles = Keyword.get(switching, :override_roles)
+
+    permission_set? = permission not in [nil, :none, "none"]
+    permission_readable? = permission in [:narrow, :widen, "narrow", "widen"]
+    roles_set? = roles != nil and parse_roles(roles) != {:ok, []}
+
+    if permission_set? or roles_set? do
       detail =
-        if permission in [:narrow, :widen, "narrow", "widen"] or
-             permission in [:none, "none", nil],
-           do: "",
-           else: " (the override permission #{inspect(permission)} cannot be read)"
+        if permission_set? and not permission_readable?,
+          do: " (the override permission #{inspect(permission)} cannot be read)",
+          else: ""
 
       Logger.warning(
         "Deprecated rehearsal override settings are ignored; declare overrides on the rehearsal instead" <>
@@ -84,20 +95,25 @@ defmodule Cratis.Arc.Switching do
     :ok
   end
 
-  @doc false
-  # Roles as a list or a comma-separated string: trimmed, blanks dropped. Anything else adds no requirement.
-  @spec normalize_roles(term()) :: [String.t()]
-  def normalize_roles(roles) when is_binary(roles),
-    do: roles |> String.split(",") |> normalize_roles()
+  # Roles as a list or a comma-separated string, trimmed with blanks dropped. Atoms (not nil or booleans) name
+  # their role. `nil` is unset. Anything else cannot be read: the caller decides what that means.
+  @spec parse_roles(term()) :: {:ok, [String.t()]} | :error
+  defp parse_roles(nil), do: {:ok, []}
+  defp parse_roles(roles) when is_binary(roles), do: roles |> String.split(",") |> parse_roles()
 
-  def normalize_roles(roles) when is_list(roles) do
-    roles
-    |> Enum.filter(&is_binary/1)
-    |> Enum.map(&String.trim/1)
-    |> Enum.reject(&(&1 == ""))
+  defp parse_roles(roles) when is_list(roles) do
+    if Enum.all?(roles, &role_name?/1) do
+      {:ok, roles |> Enum.map(&(&1 |> to_string() |> String.trim())) |> Enum.reject(&(&1 == ""))}
+    else
+      :error
+    end
   end
 
-  def normalize_roles(_other), do: []
+  defp parse_roles(_other), do: :error
+
+  defp role_name?(role) when is_binary(role), do: true
+  defp role_name?(role) when is_atom(role), do: role not in [nil, true, false]
+  defp role_name?(_other), do: false
 
   @doc """
   Whether the application offers rehearsal selection at all. Only then is `GET /.cratis/rehearsals/selectable`
@@ -168,12 +184,23 @@ defmodule Cratis.Arc.Switching do
   end
 
   defp role_refusal(app, %Context{principal: principal}) do
-    roles = normalize_roles(options(app)[:rehearsal_roles])
+    if Rehearsals.development?(app) do
+      nil
+    else
+      case parse_roles(options(app)[:rehearsal_roles]) do
+        {:ok, []} ->
+          nil
 
-    cond do
-      roles == [] or Rehearsals.development?(app) -> nil
-      Enum.any?(principal.roles, &(&1 in roles)) -> nil
-      true -> :not_permitted
+        {:ok, roles} ->
+          if Enum.any?(principal.roles, &(&1 in roles)), do: nil, else: :not_permitted
+
+        :error ->
+          Logger.warning(
+            "The switching option :rehearsal_roles cannot be read; every caller is refused the rehearsal"
+          )
+
+          :not_permitted
+      end
     end
   end
 
