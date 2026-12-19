@@ -71,10 +71,12 @@ defmodule Cratis.Arc.EventModel.Builder do
   end
 
   # A view that shows a model another slice builds (a second read model over the same reducer) still
-  # consumes the events that reducer handles, and a read model may declare `consumes:` itself.
+  # consumes the events that reducer handles, and a read model may declare `consumes:` itself. A read
+  # model that projects its own events (`define/1`) is such a model too: the view over it consumes
+  # what it maps.
   defp add_model_events(slices, chronicle, skip) do
     handled_by_model =
-      for module <- chronicle.reducers ++ chronicle.projections,
+      for module <- chronicle.reducers ++ projections(chronicle),
           model = model_of_module(module),
           not is_nil(model),
           reduce: %{} do
@@ -109,9 +111,24 @@ defmodule Cratis.Arc.EventModel.Builder do
       function_exported?(module, :__chronicle_projection__, 1) ->
         module.__chronicle_projection__(:model)
 
+      # A model-bound projection: the read model is its own model.
+      function_exported?(module, :__chronicle_read_model__, 1) ->
+        module
+
       true ->
         nil
     end
+  end
+
+  # The standalone projections and the read models that project their own events (`define/1`).
+  defp projections(chronicle) do
+    model_bound =
+      for module <- chronicle.read_models,
+          function_exported?(module, :__chronicle_read_model__, 1),
+          module.__chronicle_read_model__(:has_projection?),
+          do: module
+
+    Enum.uniq(chronicle.projections ++ model_bound)
   end
 
   # An event belongs to the slice whose command appends it (or that holds its module), so every
@@ -344,7 +361,8 @@ defmodule Cratis.Arc.EventModel.Builder do
       function_exported?(module, :__chronicle_reducer__, 1) ->
         module.__chronicle_reducer__(:handles)
 
-      function_exported?(module, :__chronicle_projection__, 1) ->
+      function_exported?(module, :__chronicle_projection__, 1) or
+          function_exported?(module, :__chronicle_read_model__, 1) ->
         projection_events(module)
 
       true ->
@@ -352,22 +370,36 @@ defmodule Cratis.Arc.EventModel.Builder do
     end
   end
 
-  defp projection_events(module) do
-    from = List.wrap(module.__chronicle_projection__(:from))
+  defp projection_declaration(module, key) do
+    if function_exported?(module, :__chronicle_projection__, 1),
+      do: module.__chronicle_projection__(key),
+      else: module.__chronicle_read_model__(key)
+  end
 
-    from
-    |> Enum.map(fn
-      {event, _} -> event
-      event -> event
-    end)
-    |> Enum.filter(&is_atom/1)
+  # The events a projection maps: those of `from/3` and `removed_with/3`, and of its child collections.
+  defp projection_events(module) do
+    own =
+      for key <- [:from, :removed_with],
+          {event, _opts} <- List.wrap(projection_declaration(module, key)),
+          do: event
+
+    children =
+      for {_name, _opts, declarations} <- List.wrap(projection_declaration(module, :children)),
+          declaration <- declarations,
+          event <- child_event(declaration),
+          do: event
+
+    Enum.filter(Enum.uniq(own ++ children), &is_atom/1)
   rescue
     _ -> []
   end
 
+  defp child_event({kind, event, _opts}) when kind in [:from, :removed_with], do: [event]
+  defp child_event(_declaration), do: []
+
   defp model_of(read_models, reducers, projections) do
     reducer = Enum.find_value(reducers, fn m -> m.__chronicle_reducer__(:model) end)
-    projection = Enum.find_value(projections, fn m -> m.__chronicle_projection__(:model) end)
+    projection = Enum.find_value(projections, &model_of_module/1)
 
     reducer || projection ||
       Enum.find_value(read_models, fn %Descriptor{model: model} -> model end)
