@@ -800,6 +800,79 @@ defmodule Cratis.Arc.RehearsalsTest do
       assert log =~ "Deprecated rehearsal override settings are ignored"
     end
 
+    test "roles written as atoms are read as their names" do
+      assert {200, %{"rehearsal" => "Staging"}} = [:Ops, :tester] |> staging_for_tester() |> me()
+      assert "Staging" in listed(tester())
+
+      assert [:Ops, :Auditor] |> staging_for_tester() |> call() |> refusal() ==
+               {403, "not-permitted"}
+
+      refute "Staging" in listed(tester())
+    end
+
+    test "a role is matched exactly, as authorization does" do
+      assert ["Tester"] |> staging_for_tester() |> call() |> refusal() == {403, "not-permitted"}
+    end
+
+    test "malformed rehearsal roles stop the application from starting" do
+      for malformed <- [42, %{"a" => 1}, ["Ops", 1], [nil], [true], [[:a]], true, 1.5, {:a}] do
+        Application.put_env(:cratis_arc, @app, switching: [rehearsal_roles: malformed])
+
+        assert_raise ArgumentError, ~r/rehearsal_roles/, fn ->
+          Cratis.Arc.Application.refresh(@app)
+        end
+      end
+    end
+
+    test "an unset option is no requirement and no warning" do
+      for switching <- [
+            [rehearsal_roles: nil],
+            [override_permission: nil],
+            [override_roles: nil],
+            [rehearsal_roles: nil, override_permission: nil, override_roles: nil]
+          ] do
+        Application.put_env(:cratis_arc, @app, switching: switching)
+        log = logged(:warning, fn -> Cratis.Arc.Application.refresh(@app) end)
+        refute log =~ "Deprecated rehearsal override settings"
+      end
+
+      assert {200, %{"rehearsal" => "Staging"}} = nil |> staging_for_tester() |> me()
+    end
+
+    test "malformed override settings never raise and warn once" do
+      for switching <- [
+            [override_permission: 42],
+            [override_permission: "sideways"],
+            [override_permission: %{}],
+            [override_roles: 42],
+            [override_roles: %{"a" => 1}],
+            [override_roles: [1, nil]]
+          ] do
+        Application.put_env(:cratis_arc, @app, switching: switching)
+        log = logged(:warning, fn -> Cratis.Arc.Application.refresh(@app) end)
+
+        assert length(String.split(log, "Deprecated rehearsal override settings are ignored")) ==
+                 2
+      end
+    end
+
+    test "a malformed stored option refuses closed, in a selection and in the list" do
+      conn = staging_for_tester(["tester"])
+      state = Cratis.Arc.Application.state(@app)
+
+      for malformed <- [42, %{"a" => 1}, ["tester", 1]] do
+        switching = Keyword.put(state.config[:switching], :rehearsal_roles, malformed)
+        config = Keyword.put(state.config, :switching, switching)
+        :persistent_term.put({Cratis.Arc.Application, @app}, %{state | config: config})
+
+        log =
+          logged(:warning, fn -> assert conn |> call() |> refusal() == {403, "not-permitted"} end)
+
+        assert log =~ "rehearsal_roles"
+        refute "Staging" in listed(tester())
+      end
+    end
+
     test "no warning without the legacy override settings" do
       log =
         logged(:warning, fn ->
