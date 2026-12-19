@@ -43,7 +43,9 @@ defmodule Cratis.Arc.ReadModel do
 
   ## `query` / `observe` options
 
-    * `:params` - keyword list of `name: type`, or `name: {type, optional: true}`
+    * `:params` - keyword list of `name: type`, or `name: {type, optional: true}`. A parameter typed
+      `{:caller_identity, :id}` or `{:caller_identity, :user_name}` is filled from the authenticated
+      caller, never from the request; see `Cratis.Arc.CallerIdentity`
     * `:many` - the query returns a list (default `true`); Arc applies `page`, `pageSize`,
       `sortBy` and `sortDirection` to lists unless the function returns a `Cratis.Arc.Page`
     * `:authorize` / `:allow_anonymous` - override the module-level declaration
@@ -122,19 +124,30 @@ defmodule Cratis.Arc.ReadModel do
   Declares a query `name`. See the module documentation for the options and what the block can
   use.
   """
-  defmacro query(name, opts \\ [], do: block), do: define(name, opts, false, block)
+  defmacro query(name, opts \\ [], do: block),
+    do: define(name, opts, false, block, __CALLER__)
 
   @doc """
   Declares an observable query `name`: it re-runs when a watched read model or topic changes.
   Takes the options of `query/3` plus `:watch` and `:topics`.
   """
-  defmacro observe(name, opts \\ [], do: block), do: define(name, opts, true, block)
+  defmacro observe(name, opts \\ [], do: block),
+    do: define(name, opts, true, block, __CALLER__)
 
-  defp define(name, opts, observable?, block) do
-    params =
-      opts
-      |> Keyword.get(:params, [])
-      |> Enum.map(fn {param, _type} -> param end)
+  defp define(name, opts, observable?, block, caller) do
+    # A repeated `:params` would silently drop all but the first (a marker included).
+    if length(Keyword.get_values(opts, :params)) > 1,
+      do:
+        fail!(
+          caller,
+          name,
+          :params,
+          "`params:` is given more than once; declare them in one list"
+        )
+
+    declared = opts |> Keyword.get(:params, []) |> List.wrap()
+    check_caller_identity!(name, declared, caller)
+    params = Enum.map(declared, fn {param, _type} -> param end)
 
     bindings =
       for param <- params do
@@ -155,6 +168,88 @@ defmodule Cratis.Arc.ReadModel do
         unquote(block)
       end
     end
+  end
+
+  # A caller-identity parameter is declared exactly as `{:caller_identity, :id | :user_name}`;
+  # the marker anywhere else in a declaration (optional, a list, nested) is an error, not ignored.
+  defp check_caller_identity!(query, declared, caller) do
+    markers = for {param, type} <- declared, match?({:caller_identity, _}, type), do: param
+    wires = Enum.map(markers, &Cratis.Arc.CallerIdentity.wire/1)
+
+    for {param, type} <- declared,
+        not match?({:caller_identity, _}, type),
+        Cratis.Arc.CallerIdentity.wire(param) in wires do
+      fail!(caller, query, param, "its name is also declared as a caller-identity parameter")
+    end
+
+    if length(Enum.uniq_by(markers, &Cratis.Arc.CallerIdentity.wire/1)) != length(markers),
+      do: fail!(caller, query, hd(markers), "a caller-identity name is declared more than once")
+
+    # A query that takes a caller identity binds every argument by its one declared name.
+    if markers != [] do
+      declared
+      |> Enum.reject(fn {_param, type} -> match?({:caller_identity, _}, type) end)
+      |> Enum.group_by(fn {param, _} -> Cratis.Arc.CallerIdentity.wire(param) end)
+      |> Enum.find(fn {_wire, entries} -> length(entries) > 1 end)
+      |> case do
+        nil ->
+          :ok
+
+        {_wire, [{param, _} | _]} ->
+          fail!(caller, query, param, "its name is declared more than once")
+      end
+    end
+
+    for {param, type} <- declared, mentions_caller_identity?(type) do
+      case type do
+        {:caller_identity, part} when part in [:id, :user_name] ->
+          if Cratis.Arc.CallerIdentity.reserved?(param) do
+            fail!(
+              caller,
+              query,
+              param,
+              "its name is read from the request by Arc itself (paging, sorting, waiting or culture)"
+            )
+          end
+
+        _ ->
+          fail!(
+            caller,
+            query,
+            param,
+            "a caller-identity parameter is declared exactly as {:caller_identity, :id} or " <>
+              "{:caller_identity, :user_name}, with no other options"
+          )
+      end
+    end
+
+    :ok
+  end
+
+  # Looks at every position of a type, in the declaration's AST or in its evaluated value; no depth
+  # limit and no shape is skipped, so an unrecognised form can only be refused, never ignored.
+  # Only the atom counts as a marker: a string that mentions it (documentation) is not one.
+  @doc false
+  def mentions_caller_identity?(:caller_identity), do: true
+
+  def mentions_caller_identity?(term) when is_tuple(term),
+    do: term |> Tuple.to_list() |> mentions_caller_identity?()
+
+  def mentions_caller_identity?([head | tail]),
+    do: mentions_caller_identity?(head) or mentions_caller_identity?(tail)
+
+  def mentions_caller_identity?(%{} = map),
+    do: map |> Map.to_list() |> mentions_caller_identity?()
+
+  def mentions_caller_identity?(_other), do: false
+
+  defp fail!(caller, query, param, reason) do
+    raise CompileError,
+      file: caller.file,
+      line: caller.line,
+      description:
+        "#{inspect(caller.module)}: query #{inspect(query)} parameter #{inspect(param)} is " <>
+          "an invalid caller identity: #{reason}"
   end
 
   @doc false
@@ -214,7 +309,7 @@ defmodule Cratis.Arc.ReadModel do
       |> Module.get_attribute(:arc_queries)
       |> Enum.reverse()
       |> Enum.map(fn {fun, opts, observable?, qdoc} ->
-        build_query(fun, opts, observable?, qdoc, module_auth)
+        build_query(fun, opts, observable?, qdoc, module_auth, env)
       end)
 
     descriptor = %Cratis.Arc.Descriptor{
@@ -240,10 +335,18 @@ defmodule Cratis.Arc.ReadModel do
     end
   end
 
-  defp build_query(fun, opts, observable?, doc, module_auth) do
+  defp build_query(fun, opts, observable?, doc, module_auth, env) do
+    declared = Keyword.get(opts, :params, [])
+
+    # The declaration as evaluated, so a type that came from an attribute or a function is judged too.
+    check_caller_identity!(fun, declared, env)
+
+    caller_identity =
+      for {name, {:caller_identity, part}} <- declared, do: {name, part}
+
     params =
-      opts
-      |> Keyword.get(:params, [])
+      declared
+      |> Enum.reject(fn {_name, type} -> match?({:caller_identity, _}, type) end)
       |> Enum.map(fn
         {name, {type, popts}} -> param(name, type, Keyword.get(popts, :optional, false))
         {name, type} -> param(name, type, false)
@@ -265,6 +368,7 @@ defmodule Cratis.Arc.ReadModel do
       name: fun,
       doc: doc,
       params: params,
+      caller_identity: caller_identity,
       many?: Keyword.get(opts, :many, true),
       observable?: observable?,
       watch: Keyword.get(opts, :watch, []),

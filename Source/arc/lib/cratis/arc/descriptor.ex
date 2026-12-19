@@ -19,6 +19,7 @@ defmodule Cratis.Arc.Descriptor do
       :http_method,
       :route,
       :availability,
+      caller_identity: [],
       many?: true,
       observable?: false,
       authorization: %{roles: [], policy: nil, allow_anonymous: false, authenticated?: false}
