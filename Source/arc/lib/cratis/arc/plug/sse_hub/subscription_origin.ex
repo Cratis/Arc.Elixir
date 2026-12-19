@@ -8,10 +8,18 @@ defmodule Cratis.Arc.Plug.SseHub.SubscriptionOrigin do
 
   def trusted?(conn, allowed_origins) do
     case header(conn, "origin") do
-      nil -> String.downcase(header(conn, "sec-fetch-site") || "", :ascii) != "cross-site"
+      nil -> trusted_fetch_site?(get_req_header(conn, "sec-fetch-site"))
       origin -> trusted_origin?(conn, origin, allowed_origins)
     end
   end
+
+  # Sec-Fetch-Site is one token. A repeated, combined or unknown value cannot be read as same-site, so it is refused.
+  defp trusted_fetch_site?([]), do: true
+
+  defp trusted_fetch_site?([value]),
+    do: String.downcase(String.trim(value), :ascii) in ["same-origin", "same-site", "none"]
+
+  defp trusted_fetch_site?(_values), do: false
 
   defp trusted_origin?(conn, origin, allowed_origins) do
     allowed = for entry <- List.wrap(allowed_origins), is_binary(entry), do: String.trim(entry)
