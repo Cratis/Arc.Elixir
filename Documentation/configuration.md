@@ -22,10 +22,12 @@ config :my_app, MyApp.Arc, introspection: :authenticated
 | `artifacts` | scan `otp_app` | An explicit list of modules instead of scanning |
 | `route_prefix` | `"api"` | First segment of conventional routes |
 | `segments_to_skip` | `1` | Leading module-name segments dropped from routes, slice locations and proxy folders |
+| `display_names` | `:pascal_case` | How a declared `id:` is shown by `/.cratis/structure` and the event model: `:pascal_case`, `:kebab_case`, `:as_declared` or a function of the id |
 | `chronicle` | `[]` | Options passed to every Chronicle call, for example `[client: MyApp.Chronicle]` |
 | `authentication` | `[Cratis.Arc.Authentication.FromAssigns]` | `Cratis.Arc.Authentication` handlers, in order |
 | `claims_transformations` | `[]` | `Cratis.Arc.ClaimsTransformation` modules, run in order on the authenticated principal. See [Add what the application knows](authorization-and-identity.md#add-what-the-application-knows) |
 | `roles_providers` | `[]` | `Cratis.Arc.RolesProvider` modules whose roles are added to the principal's, after the transformations |
+| `roles` | `[]` | Roles declared without a `Cratis.Arc.Role` module, each `[name:, description:, carries:, operator_only:]`. Role modules are found like commands |
 | `policies` | `[]` | `[name: PolicyModule]` for `Cratis.Arc.Policy` |
 | `identity_details` | the single `Cratis.Arc.Identity.Provider` found | The identity provider to use. Without one, `/.cratis/me` is not served |
 | `trust_forwarded_identity_headers` | `false` | Let `Cratis.Arc.Authentication.MicrosoftIdentityPlatform` accept the `x-ms-client-principal*` headers. Unsigned, only behind an authenticating ingress; required for the two options below |
@@ -33,6 +35,7 @@ config :my_app, MyApp.Arc, introspection: :authenticated
 | `on_behalf_of` | `[enabled: false, issuer: "", audience: "", service: "", clock_skew: 30, signing_keys: []]` | Accept an RS256 assertion that an actor acts for the user, with `[key_id:, public_key_pem:]` keys. See [Acting on behalf of a user](authorization-and-identity.md#acting-on-behalf-of-a-user) |
 | `tenant_header` | `"x-cratis-tenant-id"` | Header the `:header` tenancy resolver reads, and the fallback of the `:subdomain` one |
 | `tenancy` | `[]` (the header resolver) | How the tenant is resolved: `resolver:` (`:header`, `:query`, `:claim`, `:subdomain`, `:fixed`, `:development` or a module), `header:`, `query_parameter:`, `claim_type:`, `base_domain:` and `tenant_id:`. See [Tenancy](tenancy.md) |
+| `development_context` | none | What a development tool is told at `GET /.cratis/context` besides the tenant header: `headers:` (a list of `%{name:, value:, description:}`) and `replace_identity_headers:`. See [Tenancy](tenancy.md) |
 | `filters` | `[]` | `Cratis.Arc.Filter` modules: cross-cutting rules that run for every command and query |
 | `availability` | not set | `[definition:, audience_source:, suspension_source:, pubsub:]`, see [Availability](availability.md) |
 | `rehearsals` | `[]` | The declared rehearsals, `[[name:, description:, available:, authorize:, overrides:, grants:, suspends:, chronicle:]]`, see [Rehearsals](rehearsals.md) |
@@ -46,6 +49,8 @@ config :my_app, MyApp.Arc, introspection: :authenticated
 | `correlation_header` | `"x-correlation-id"` | Header reused and echoed |
 | `max_body_bytes` | `1_000_000` | Request body limit |
 | `introspection` | `:authenticated` | Who may read the five discovery routes (commands, queries, identity schema, users, tenants): `:authenticated`, `:anonymous` or `false` to remove them. `/.cratis/me` is unaffected |
+| `event_model` | `false` | Serve the event model explorer at `/.cratis/event-model`; opt in, for example in `config/dev.exs`. See [Event model](event-model.md) |
+| `event_model_apps` | `[]` | Further OTP applications whose embedded event models the explorer shows |
 | `expose_exceptions` | `false` | Include exception messages and stack traces in results. Never enable in production |
 
 ## Proxy generation
@@ -56,6 +61,8 @@ Set in `mix.exs`, under `arc:`. Without an `output`, nothing is generated.
 | --- | --- | --- |
 | `application` | required | The `Cratis.Arc.Application` module |
 | `output` | required | The directory to generate into |
+| `layout` | `:namespace` | `:namespace` or `:colocated`, see [Vertical slices](vertical-slices.md) |
+| `availability_tree` | not set | Path of the generated availability tree file, see [Availability](availability.md) |
 | `remove_stale` | `true` | Delete generated files for artifacts that no longer exist |
 
 Add `compilers: Mix.compilers() ++ [:arc]` to generate on compile.
