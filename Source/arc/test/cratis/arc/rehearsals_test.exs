@@ -873,6 +873,52 @@ defmodule Cratis.Arc.RehearsalsTest do
       end
     end
 
+    test "an improper list or invalid UTF-8 in rehearsal roles stops the application from starting" do
+      for malformed <- [["tester" | :bad_tail], "tester," <> <<255>>, ["tester", <<255>>]] do
+        Application.put_env(:cratis_arc, @app, switching: [rehearsal_roles: malformed])
+
+        assert_raise ArgumentError, ~r/rehearsal_roles/, fn ->
+          Cratis.Arc.Application.refresh(@app)
+        end
+      end
+    end
+
+    test "an improper list or invalid UTF-8 stored as rehearsal roles refuses closed" do
+      conn = staging_for_tester(["tester"])
+      state = Cratis.Arc.Application.state(@app)
+
+      for malformed <- [["tester" | :bad_tail], "tester," <> <<255>>, ["tester", <<255>>]] do
+        switching = Keyword.put(state.config[:switching], :rehearsal_roles, malformed)
+        config = Keyword.put(state.config, :switching, switching)
+        :persistent_term.put({Cratis.Arc.Application, @app}, %{state | config: config})
+
+        logged(:warning, fn -> assert conn |> call() |> refusal() == {403, "not-permitted"} end)
+        refute "Staging" in listed(tester())
+      end
+    end
+
+    test "improper or invalid override roles never raise and warn once" do
+      for roles <- [["tester" | :bad_tail], <<255>>, ["tester", <<255>>]] do
+        Application.put_env(:cratis_arc, @app, switching: [override_roles: roles])
+        log = logged(:warning, fn -> Cratis.Arc.Application.refresh(@app) end)
+
+        assert length(String.split(log, "Deprecated rehearsal override settings are ignored")) ==
+                 2
+      end
+    end
+
+    test "the request-time warning does not repeat the malformed value" do
+      conn = staging_for_tester(["tester"])
+      state = Cratis.Arc.Application.state(@app)
+      switching = Keyword.put(state.config[:switching], :rehearsal_roles, ["tester", 12_345_678])
+      config = Keyword.put(state.config, :switching, switching)
+      :persistent_term.put({Cratis.Arc.Application, @app}, %{state | config: config})
+
+      log = logged(:warning, fn -> call(conn) end)
+      assert log =~ "rehearsal_roles"
+      refute log =~ "12345678"
+    end
+
     test "no warning without the legacy override settings" do
       log =
         logged(:warning, fn ->
