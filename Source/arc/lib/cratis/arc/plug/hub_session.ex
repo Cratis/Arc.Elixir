@@ -35,13 +35,20 @@ defmodule Cratis.Arc.Plug.HubSession do
   def new(app, ctx), do: %{app: app, ctx: ctx, subscriptions: %{}, revisions: %{}}
 
   @doc "The `Connected` message that opens a connection."
-  @spec connected(String.t()) :: String.t()
-  def connected(id) do
-    message("Connected", %{
+  @spec connected(String.t(), boolean()) :: String.t()
+  def connected(id, single_request_subscribe? \\ false) do
+    fields = %{
       "payload" => id,
       "keepAliveIntervalMs" => @keep_alive_ms,
       "supportsSubscriptionRevisions" => true
-    })
+    }
+
+    fields =
+      if single_request_subscribe?,
+        do: Map.put(fields, "supportsSingleRequestSubscribe", true),
+        else: fields
+
+    message("Connected", fields)
   end
 
   @doc "A `Ping` keep-alive message."
@@ -161,50 +168,59 @@ defmodule Cratis.Arc.Plug.HubSession do
         {[error(query_id, "Unknown query '#{request["queryName"]}'.")], state}
 
       {:ok, {descriptor, query}} ->
-        arguments = request["arguments"] || %{}
+        # The caller is identified before the paging, sorting and wait keys of the request are read.
+        if Cratis.Arc.CallerIdentity.identified?(query, ctx) do
+          begin_subscription(state, {query_id, revision}, request, ctx, {descriptor, query})
+        else
+          {[message("Unauthorized", with_revision(%{"queryId" => query_id}, revision))],
+           remember(state, query_id, revision)}
+        end
+    end
+  end
 
-        opts = [
-          page: request["page"],
-          page_size: request["pageSize"],
-          sort_by: request["sortBy"],
-          sort_direction:
-            if(String.downcase(to_string(request["sortDirection"])) in ["desc", "descending"],
-              do: :desc,
-              else: :asc
-            )
-        ]
+  defp begin_subscription(state, {query_id, revision}, request, ctx, {descriptor, query}) do
+    arguments = request["arguments"] || %{}
 
-        spec = %{
-          owner: self(),
-          id: query_id,
-          descriptor: descriptor,
-          query: query,
-          args: arguments,
-          ctx: ctx,
-          opts: opts
+    opts = [
+      page: request["page"],
+      page_size: request["pageSize"],
+      sort_by: request["sortBy"],
+      sort_direction:
+        if(String.downcase(to_string(request["sortDirection"])) in ["desc", "descending"],
+          do: :desc,
+          else: :asc
+        )
+    ]
+
+    spec = %{
+      owner: self(),
+      id: query_id,
+      descriptor: descriptor,
+      query: query,
+      args: arguments,
+      ctx: ctx,
+      opts: opts
+    }
+
+    case Subscription.start(state.app, spec) do
+      {:ok, pid} ->
+        subscription = %{
+          pid: pid,
+          revision: revision,
+          mode: mode(request["transferMode"]),
+          ordered?: ChangeSet.ordered?(opts),
+          previous: nil
         }
 
-        case Subscription.start(state.app, spec) do
-          {:ok, pid} ->
-            subscription = %{
-              pid: pid,
-              revision: revision,
-              mode: mode(request["transferMode"]),
-              ordered?: ChangeSet.ordered?(opts),
-              previous: nil
-            }
+        {[], put_in(state.subscriptions[query_id], subscription) |> remember(query_id, revision)}
 
-            {[],
-             put_in(state.subscriptions[query_id], subscription) |> remember(query_id, revision)}
-
-          {:error, reason} ->
-            {[
-               error(
-                 query_id,
-                 "The subscription could not be started: #{inspect(reason)}. Is the Arc application started?"
-               )
-             ], state}
-        end
+      {:error, reason} ->
+        {[
+           error(
+             query_id,
+             "The subscription could not be started: #{inspect(reason)}. Is the Arc application started?"
+           )
+         ], state}
     end
   end
 
@@ -279,8 +295,10 @@ defmodule Cratis.Arc.Plug.HubSession do
   defp stale?(_state, _id, nil), do: false
   defp stale?(state, id, revision), do: revision < Map.get(state.revisions, id, 0)
 
-  defp valid_revision?(nil), do: true
-  defp valid_revision?(r), do: is_integer(r) and r > 0 and r <= @max_revision
+  @doc false
+  @spec valid_revision?(term()) :: boolean()
+  def valid_revision?(nil), do: true
+  def valid_revision?(r), do: is_integer(r) and r > 0 and r <= @max_revision
 
   defp error(query_id, text),
     do: message("Error", %{"queryId" => query_id, "payload" => text})
