@@ -50,23 +50,22 @@ defmodule Cratis.Arc.CallerIdentity do
   def wire(name), do: name |> Naming.camel() |> String.downcase()
 
   @doc false
-  # The tenant query parameter is configuration, so it is checked when the application registers.
+  # The tenant query parameter is configuration, so it is checked when the application registers, whichever
+  # resolver is configured.
   @spec validate_tenancy!([Cratis.Arc.Descriptor.t()], keyword()) :: :ok
   def validate_tenancy!(descriptors, config) do
     options = Cratis.Arc.Tenancy.options(config)
 
-    if options[:resolver] == :query do
-      tenant = options[:query_parameter] |> to_string() |> String.downcase()
+    tenant = options[:query_parameter] |> to_string() |> String.downcase()
 
-      for %{kind: :read_model, queries: queries} = descriptor <- descriptors,
-          query <- queries,
-          {name, _part} <- query.caller_identity || [],
-          wire(name) == tenant or String.downcase(to_string(name)) == tenant do
-        raise ArgumentError,
-              "#{inspect(descriptor.module)}: query #{inspect(query.name)} caller-identity " <>
-                "parameter #{inspect(name)} collides with the tenant query parameter " <>
-                "#{inspect(options[:query_parameter])} Arc reads from the request"
-      end
+    for %{kind: :read_model, queries: queries} = descriptor <- descriptors,
+        query <- queries,
+        {name, _part} <- query.caller_identity || [],
+        wire(name) == tenant or String.downcase(to_string(name)) == tenant do
+      raise ArgumentError,
+            "#{inspect(descriptor.module)}: query #{inspect(query.name)} caller-identity " <>
+              "parameter #{inspect(name)} collides with the tenant query parameter " <>
+              "#{inspect(options[:query_parameter])} Arc reads from the request"
     end
 
     :ok
