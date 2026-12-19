@@ -219,6 +219,13 @@ defmodule Cratis.Arc.SseHubTest do
           {"an origin with a path", [{"origin", "http://localhost/x"}]},
           {"multiple origins", [{"origin", "http://localhost,https://untrusted.example"}]},
           {"a cross-site request without Origin", [{"sec-fetch-site", "CrOsS-SiTe"}]},
+          {"repeated fetch metadata without Origin",
+           [{"sec-fetch-site", "cross-site"}, {"sec-fetch-site", "cross-site"}]},
+          {"combined fetch metadata without Origin",
+           [{"sec-fetch-site", "cross-site, same-origin"}]},
+          {"same-site fetch metadata combined with cross-site",
+           [{"sec-fetch-site", "same-origin,cross-site"}]},
+          {"unknown fetch metadata without Origin", [{"sec-fetch-site", "elsewhere"}]},
           {"an origin matching only forwarded headers",
            [
              {"origin", "https://untrusted.example"},
@@ -242,7 +249,10 @@ defmodule Cratis.Arc.SseHubTest do
           {"a matching bare-string origin", [{"origin", "https://other.example"}],
            "https://other.example"},
           {"a wildcard-configured origin", [{"origin", "https://other.example"}], [" * "]},
-          {"no origin with same-site fetch metadata", [{"sec-fetch-site", "same-site"}], nil}
+          {"no origin with same-site fetch metadata", [{"sec-fetch-site", "same-site"}], nil},
+          {"no origin with same-origin fetch metadata", [{"sec-fetch-site", " Same-Origin "}],
+           nil},
+          {"no origin with user-initiated fetch metadata", [{"sec-fetch-site", "none"}], nil}
         ] do
       test "streams the first result after Connected without a control request for #{name}", %{
         port: port
