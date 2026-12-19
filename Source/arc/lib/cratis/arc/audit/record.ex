@@ -5,7 +5,7 @@ defmodule Cratis.Arc.Audit.Record do
   @moduledoc """
   An audited action: who (`subject`, the caller's id), in which tenant and rehearsal, a `detail`, such as
   the override permission or why a rehearsal was trusted, and for a refused selection the `refusal`
-  (`not-available`, `forbidden`, `switching-not-allowed`, `undeclared` or `not-proven`). `application` is the
+  (`not-available`, `forbidden`, `not-permitted`, `switching-not-allowed`, `undeclared` or `not-proven`). `application` is the
   Arc application that recorded it, set by `Cratis.Arc.Audit.record/2`.
   """
 

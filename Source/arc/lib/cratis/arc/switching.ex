@@ -21,8 +21,16 @@ defmodule Cratis.Arc.Switching do
   open as well. Outside a development host availability overrides apply only inside a rehearsal that declares
   `overrides:`: production always runs as declared.
 
-  The options `:rehearsal_roles`, `:override_roles` and `:override_permission` are removed; the application refuses
-  to start with them.
+  The options `:rehearsal_roles`, `:override_roles` and `:override_permission` are kept from 2.5 and deprecated:
+  declare who may select a rehearsal on the rehearsal (`available:` and `authorize:`).
+
+  | Option | Default | Meaning |
+  | --- | --- | --- |
+  | `:rehearsal_roles` | `[]` | Roles, as a list or a comma-separated string (entries trimmed, blanks dropped). Outside a development host a caller who passes the lock and the policy must also hold one of them, else it is refused as `:not_permitted`. They only narrow: they never open a rehearsal the policy refuses. No roles adds no requirement |
+  | `:override_permission` | `:none` | Ignored. Overrides are declared on the rehearsal |
+  | `:override_roles` | `[]` | Ignored. Overrides are declared on the rehearsal |
+
+  The two override options grant nothing; setting them logs one startup warning.
   """
 
   require Logger
@@ -34,13 +42,16 @@ defmodule Cratis.Arc.Switching do
   @defaults [
     allow_tenant_switching: false,
     allow_rehearsal_switching: false,
-    policy: Cratis.Arc.Switching.GatesPolicy
+    policy: Cratis.Arc.Switching.GatesPolicy,
+    # Deprecated: declare who may select a rehearsal on the rehearsal (`available:`/`authorize:`).
+    rehearsal_roles: [],
+    # Deprecated and ignored: declare overrides on the rehearsal.
+    override_permission: :none,
+    override_roles: []
   ]
 
-  @removed [:rehearsal_roles, :override_roles, :override_permission]
-
   @typedoc "Why a caller may not select a rehearsal."
-  @type refusal :: :switching_not_allowed | :not_available | :forbidden
+  @type refusal :: :switching_not_allowed | :not_available | :forbidden | :not_permitted
 
   @doc "The switching options of an application, with the defaults filled in."
   @spec options(module()) :: keyword()
@@ -54,16 +65,39 @@ defmodule Cratis.Arc.Switching do
   def validate!(config) do
     switching = Keyword.get(config, :switching) || []
 
-    case Enum.filter(@removed, &Keyword.has_key?(switching, &1)) do
-      [] ->
-        :ok
+    permission = Keyword.get(switching, :override_permission, :none)
+    roles = Keyword.get(switching, :override_roles, [])
 
-      removed ->
-        raise ArgumentError,
-              "The switching options #{Enum.map_join(removed, ", ", &inspect/1)} are removed. Declare who may select a " <>
-                "rehearsal and who may override availability inside it on the rehearsal: `available:`, `authorize:` and `overrides:`"
+    if permission not in [:none, "none", nil] or normalize_roles(roles) != [] do
+      detail =
+        if permission in [:narrow, :widen, "narrow", "widen"] or
+             permission in [:none, "none", nil],
+           do: "",
+           else: " (the override permission #{inspect(permission)} cannot be read)"
+
+      Logger.warning(
+        "Deprecated rehearsal override settings are ignored; declare overrides on the rehearsal instead" <>
+          detail
+      )
     end
+
+    :ok
   end
+
+  @doc false
+  # Roles as a list or a comma-separated string: trimmed, blanks dropped. Anything else adds no requirement.
+  @spec normalize_roles(term()) :: [String.t()]
+  def normalize_roles(roles) when is_binary(roles),
+    do: roles |> String.split(",") |> normalize_roles()
+
+  def normalize_roles(roles) when is_list(roles) do
+    roles
+    |> Enum.filter(&is_binary/1)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+  end
+
+  def normalize_roles(_other), do: []
 
   @doc """
   Whether the application offers rehearsal selection at all. Only then is `GET /.cratis/rehearsals/selectable`
@@ -87,7 +121,8 @@ defmodule Cratis.Arc.Switching do
 
   @doc """
   Why the caller may not select a rehearsal, or `nil` when it may. The application lock is checked first
-  (`:switching_not_allowed`, open on a development host), then the policy (`:not_available` or `:forbidden`).
+  (`:switching_not_allowed`, open on a development host), then the policy (`:not_available` or `:forbidden`),
+  then, outside a development host, the `:rehearsal_roles` (`:not_permitted`). The roles only narrow.
   """
   @spec refusal_for(module(), Context.t(), Rehearsal.t()) :: refusal() | nil
   def refusal_for(app, %Context{} = caller, %Rehearsal{} = rehearsal) do
@@ -95,7 +130,7 @@ defmodule Cratis.Arc.Switching do
       :switching_not_allowed
     else
       case policy_access(app, caller, rehearsal) do
-        :selectable -> nil
+        :selectable -> role_refusal(app, caller)
         :not_available -> :not_available
         _forbidden -> :forbidden
       end
@@ -132,6 +167,16 @@ defmodule Cratis.Arc.Switching do
       :none
   end
 
+  defp role_refusal(app, %Context{principal: principal}) do
+    roles = normalize_roles(options(app)[:rehearsal_roles])
+
+    cond do
+      roles == [] or Rehearsals.development?(app) -> nil
+      Enum.any?(principal.roles, &(&1 in roles)) -> nil
+      true -> :not_permitted
+    end
+  end
+
   defp policy_access(app, caller, rehearsal) do
     options(app)[:policy].access_to(caller, rehearsal)
   rescue
@@ -150,7 +195,7 @@ defmodule Cratis.Arc.Switching do
 
   `requested` is the rehearsal the confirmation asks about. Without one the override permission is `none`. With
   one, it is the permission inside that rehearsal, and `"refusal"` says why the caller may not select it:
-  `"switching-not-allowed"`, `"not-available"`, `"forbidden"` or `"undeclared"`.
+  `"switching-not-allowed"`, `"not-available"`, `"forbidden"`, `"not-permitted"` or `"undeclared"`.
   """
   @spec selectable(module(), Context.t(), String.t() | nil) :: map()
   def selectable(app, %Context{} = caller, requested \\ nil) do

@@ -697,6 +697,8 @@ defmodule Cratis.Arc.RehearsalsTest do
 
   describe "the rehearsal roles narrow who may select" do
     defp staging_for_tester(roles, host \\ false) do
+      for child <- [Memory, @app], do: stop_supervised(child)
+
       start(
         development_host: host,
         switching: [allow_rehearsal_switching: true, rehearsal_roles: roles]
@@ -729,13 +731,10 @@ defmodule Cratis.Arc.RehearsalsTest do
 
     test "roles that are unset, empty or only blanks add no requirement" do
       for roles <- [[], "", " , ", [" ", ""]] do
-        stop_supervised!(@app)
-        stop_supervised!(Memory)
         assert {200, %{"rehearsal" => "Staging"}} = roles |> staging_for_tester() |> me()
       end
 
-      stop_supervised!(@app)
-      stop_supervised!(Memory)
+      for child <- [Memory, @app], do: stop_supervised(child)
       start(development_host: false, switching: [allow_rehearsal_switching: true])
       admin(tester())
 
@@ -764,8 +763,6 @@ defmodule Cratis.Arc.RehearsalsTest do
             {"Ops,,Auditor", 403},
             {["Ops", "Auditor"], 403}
           ] do
-        stop_supervised!(@app)
-        stop_supervised!(Memory)
         assert (roles |> staging_for_tester() |> call()).status == expected
       end
     end
@@ -1059,6 +1056,7 @@ defmodule Cratis.Arc.RehearsalsTest do
 
       start(development_host: false)
       assert access.() == ["forbidden", "forbidden", "forbidden"]
+
       stop_supervised!(@app)
       stop_supervised!(Memory)
 

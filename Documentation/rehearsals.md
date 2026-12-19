@@ -150,7 +150,10 @@ config :my_app, MyApp.Arc,
 | `allow_rehearsal_switching` | `false` | Callers may select a declared rehearsal, as far as its gates let them |
 | `policy` | `Cratis.Arc.Switching.GatesPolicy` | The `Cratis.Arc.Switching.Policy` that decides per caller and rehearsal |
 
-The options `rehearsal_roles`, `override_roles` and `override_permission` are removed: who may select a rehearsal, and who may override availability inside it, is declared on the rehearsal. The application refuses to start with them.
+The options `rehearsal_roles`, `override_roles` and `override_permission` are deprecated; declare who may select a rehearsal, and who may override availability inside it, on the rehearsal. They are still accepted:
+
+- `rehearsal_roles` (a list, or a comma-separated string; blanks are dropped) only narrows. Outside a development host a caller who passes the application lock and the policy must also hold one of the roles, or is refused with `not-permitted`. The rehearsal is left out of `GET /.cratis/rehearsals/selectable`. The roles never open a rehearsal the gates refuse.
+- `override_permission` and `override_roles` are ignored and log one startup warning. Overrides are declared on the rehearsal.
 
 For a decision the gates cannot express, write your own policy. Arc asks it whether a caller may select a given rehearsal and how far the caller may override availability inside it. The caller is a production `Cratis.Arc.Context` with the application, principal and tenant. The application lock, `allow_rehearsal_switching`, is checked before the policy is asked, and a policy that raises refuses the caller:
 
