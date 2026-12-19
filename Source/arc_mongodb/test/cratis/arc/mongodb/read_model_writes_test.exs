@@ -8,11 +8,11 @@ defmodule Cratis.Arc.MongoDB.ReadModelWritesTest do
 
   @models """
   defmodule Shop.OrderProjection do
-    use Cratis.Chronicle.Projection, model: Shop.Order
+    use Cratis.Chronicle.Projections.Projection, model: Shop.Order
   end
 
   defmodule Shop.CustomerReducer do
-    use Cratis.Chronicle.Reducer, model: Shop.Customer
+    use Cratis.Chronicle.Reducers.Reducer, model: Shop.Customer
   end
   """
 
@@ -112,7 +112,7 @@ defmodule Cratis.Arc.MongoDB.ReadModelWritesTest do
 
   test "reports a model backed in another file", %{tmp_dir: dir} do
     projection =
-      "defmodule Shop.ShipmentProjection do\n  use Cratis.Chronicle.Projection, model: Shop.Shipment\nend\n"
+      "defmodule Shop.ShipmentProjection do\n  use Cratis.Chronicle.Projections.Projection, model: Shop.Shipment\nend\n"
 
     body =
       "defmodule Shop.Ship do\n  def go(ctx), do: Cratis.Arc.MongoDB.save({ctx, Shop.Shipment}, 1)\nend\n"
@@ -162,6 +162,105 @@ defmodule Cratis.Arc.MongoDB.ReadModelWritesTest do
     """
 
     assert findings(dir, body) == []
+  end
+
+  test "follows an aliased projection module", %{tmp_dir: dir} do
+    projection = """
+    defmodule Shop.ParcelProjection do
+      alias Cratis.Chronicle.Projections.Projection
+      use Projection, model: Shop.Parcel
+    end
+    """
+
+    body =
+      "defmodule Shop.Send do\n  def go(ctx), do: Cratis.Arc.MongoDB.save({ctx, Shop.Parcel}, 1)\nend\n"
+
+    assert findings(dir, body, [{"parcel.ex", projection}]) == [save: "Parcel"]
+  end
+
+  for {declaration, kind} <- [
+        {"from_event Shop.InvoiceRaised", "a type-level event"},
+        {"def define(projection), do: projection", "define/1"}
+      ] do
+    test "reports a write to a model-bound read model declared with #{kind}", %{tmp_dir: dir} do
+      model = """
+      defmodule Shop.Invoice do
+        use Cratis.Chronicle.ReadModels.ReadModel
+
+        #{unquote(declaration)}
+
+        schema do
+          field :total, :integer
+        end
+      end
+      """
+
+      body =
+        "defmodule Shop.Bill do\n  def go(ctx), do: Cratis.Arc.MongoDB.insert({ctx, Shop.Invoice}, 1)\nend\n"
+
+      assert findings(dir, body, [{"invoice.ex", model}]) == [insert: "Invoice"]
+    end
+  end
+
+  test "reports a write to a read model whose fields declare their events", %{tmp_dir: dir} do
+    model = """
+    defmodule Shop.Tally do
+      use Cratis.Chronicle.ReadModels.ReadModel
+
+      schema do
+        field :count, :integer, count: Shop.ItemAdded
+      end
+    end
+    """
+
+    body =
+      "defmodule Shop.Count do\n  def go(ctx), do: Cratis.Arc.MongoDB.update({ctx, Shop.Tally}, 1)\nend\n"
+
+    assert findings(dir, body, [{"tally.ex", model}]) == [update: "Tally"]
+  end
+
+  test "ignores a read model without projection declarations", %{tmp_dir: dir} do
+    model = """
+    defmodule Shop.Draft do
+      use Cratis.Chronicle.ReadModels.ReadModel
+
+      schema do
+        field :text, :string
+      end
+    end
+    """
+
+    body =
+      "defmodule Shop.Write do\n  def go(ctx), do: Cratis.Arc.MongoDB.insert({ctx, Shop.Draft}, 1)\nend\n"
+
+    assert findings(dir, body, [{"draft.ex", model}]) == []
+  end
+
+  test "reports a write in a test block and in top-level script code", %{tmp_dir: dir} do
+    script = """
+    defmodule Shop.CommandsTest do
+      use ExUnit.Case
+
+      test "seeds", %{ctx: ctx} do
+        Cratis.Arc.MongoDB.insert({ctx, Shop.Order}, 1)
+      end
+    end
+
+    Cratis.Arc.MongoDB.delete({:ctx, Shop.Customer}, 1)
+    """
+
+    assert Enum.sort(findings(dir, "", [{"seed_test.exs", script}])) == [
+             delete: "Customer",
+             insert: "Order"
+           ]
+  end
+
+  test "the task fails for a path that does not exist", %{tmp_dir: dir} do
+    missing = Path.join(dir, "no_such_dir")
+
+    assert_raise Mix.Error, ~r/no_such_dir/, fn ->
+      Mix.Tasks.Arc.ReadModelWrites.run([dir, missing, "--warn"])
+    end
   end
 
   test "the task fails on a finding and succeeds with --warn", %{tmp_dir: dir} do
