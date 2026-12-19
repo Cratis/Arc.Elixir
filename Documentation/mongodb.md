@@ -215,7 +215,7 @@ application owns.
 asks nothing of how you call `Cratis.Arc.MongoDB`:
 
 ```bash
-mix arc.read_model_writes          # checks lib
+mix arc.read_model_writes          # checks lib, or apps/*/lib at an umbrella root
 mix arc.read_model_writes lib test
 ```
 
@@ -223,15 +223,18 @@ mix arc.read_model_writes lib test
 lib/library/register_author.ex:14: ARCCHR0041 insert writes to read model Author, which only its Chronicle projection or reducer may change. Append an event instead.
 ```
 
-It fails with the number of findings, so a CI step can run it as is. `--warn` reports the findings and succeeds. End a
-line with `# arc:disable ARCCHR0041` to accept one.
+It fails with the number of findings, so a CI step can run it as is, and it fails for a path that does not exist.
+`--warn` reports the findings and succeeds. End a line with `# arc:disable ARCCHR0041` to accept one.
 
-A module is a Chronicle-backed read model when a `use Cratis.Chronicle.Projection, model: Model` or
-`use Cratis.Chronicle.Reducer, model: Model` in any checked file names it, so check the projections and the code that
-writes together. A write is a call of `insert`, `insert_many`, `save`, `update`, `update_many`, `delete` or
-`delete_many` of `Cratis.Arc.MongoDB`, qualified, through an alias or imported, whose scope is `{ctx, Model}`,
-`MongoDB.collection(ctx, Model)` (also piped) or a variable bound to either, or whose document is a `%Model{}`
-literal. Reads and writes to documents Chronicle does not back are not reported.
+A module is a Chronicle-backed read model when a `use Cratis.Chronicle.Projections.Projection, model: Model` or
+`use Cratis.Chronicle.Reducers.Reducer, model: Model` in any checked file names it, or when it is a model-bound read
+model: it uses `Cratis.Chronicle.ReadModels.ReadModel` and declares how events project into it, with `define/1`, a
+declaration on the type such as `from_event` or `removed_with_event`, or a field option such as `set_from:`,
+`count:` or `children_from:`. Check the projections and the code that writes together. A write is a call of
+`insert`, `insert_many`, `save`, `update`, `update_many`, `delete` or `delete_many` of `Cratis.Arc.MongoDB`,
+qualified, through an alias or imported, whose scope is `{ctx, Model}`, `MongoDB.collection(ctx, Model)` (also piped)
+or a variable bound to either, or whose document is a `%Model{}` literal. Calls in functions, `test` and `setup`
+blocks and top-level script code are checked. Reads and writes to documents Chronicle does not back are not reported.
 
 It is a guardrail on statically visible calls, not a security boundary. Models are matched by the last segment of the
 module name. It does not follow a scope handed to a function as an argument, a model chosen at runtime, raw
