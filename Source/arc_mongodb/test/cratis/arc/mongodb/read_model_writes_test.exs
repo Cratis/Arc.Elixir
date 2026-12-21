@@ -91,6 +91,73 @@ defmodule Cratis.Arc.MongoDB.ReadModelWritesTest do
     assert findings(dir, body) == [delete_many: "Order"]
   end
 
+  for {kind, block} <- [
+        {"if", "if active?, do: (BODY)"},
+        {"case", "case active? do true -> (BODY); false -> :ok end"},
+        {"cond", "cond do active? -> (BODY); true -> :ok end"},
+        {"with", "with true <- active? do BODY end"},
+        {"fn", "fn -> BODY end"},
+        {"try", "try do BODY after :ok end"}
+      ] do
+    test "keeps the outer scope after rebinding in #{kind}", %{tmp_dir: dir} do
+      block = String.replace(unquote(block), "BODY", "scope = :noop; MongoDB.delete(scope, 1)")
+
+      body = """
+      defmodule Shop.Commands do
+        alias Cratis.Arc.MongoDB
+
+        def clear(ctx, active?) do
+          scope = MongoDB.collection(ctx, Shop.Order)
+          #{block}
+          MongoDB.delete_many(scope)
+        end
+      end
+      """
+
+      assert findings(dir, body) == [delete_many: "Order"]
+    end
+  end
+
+  test "a rebinding in a case clause does not affect its siblings", %{tmp_dir: dir} do
+    body = """
+    defmodule Shop.Commands do
+      alias Cratis.Arc.MongoDB
+
+      def clear(ctx, customers?) do
+        scope = MongoDB.collection(ctx, Shop.Order)
+
+        case customers? do
+          true ->
+            scope = MongoDB.collection(ctx, Shop.Customer)
+            MongoDB.delete(scope, 1)
+
+          false ->
+            MongoDB.delete_many(scope)
+        end
+      end
+    end
+    """
+
+    assert findings(dir, body) == [delete: "Customer", delete_many: "Order"]
+  end
+
+  test "a rebinding in keyword data still affects the next expression", %{tmp_dir: dir} do
+    body = """
+    defmodule Shop.Commands do
+      alias Cratis.Arc.MongoDB
+
+      def clear(ctx) do
+        scope = MongoDB.collection(ctx, Shop.Order)
+        MongoDB.delete(scope, 1)
+        _options = [do: scope = :noop]
+        MongoDB.delete_many(scope)
+      end
+    end
+    """
+
+    assert findings(dir, body) == [delete: "Order"]
+  end
+
   test "follows a piped scope", %{tmp_dir: dir} do
     body = """
     defmodule Shop.Commands do

@@ -85,7 +85,8 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
       |> Enum.flat_map(&files/1)
       |> Enum.flat_map(fn path ->
         with {:ok, text} <- File.read(path),
-             {:ok, ast} <- Code.string_to_quoted(text, file: path, columns: true) do
+             {:ok, ast} <-
+               Code.string_to_quoted(text, file: path, columns: true, token_metadata: true) do
           [{path, text, ast}]
         else
           _ -> []
@@ -216,18 +217,52 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
       {_, {_, found}} =
         Macro.traverse(
           unpipe(body),
-          {%{}, []},
-          fn node, {bindings, found} ->
-            {node, {bindings, write(node, bindings, names, backed, path, lines) ++ found}}
+          {[%{}], []},
+          fn node, {[bindings | _] = scopes, found} ->
+            # A block inherits the current bindings. Changes are local to this frame.
+            scopes = if block_scope?(node), do: [bindings | scopes], else: scopes
+
+            {mark_block_bodies(node),
+             {scopes, write(node, bindings, names, backed, path, lines) ++ found}}
           end,
-          # The previous binding is still in force while visiting the right-hand side.
-          fn node, {bindings, found} -> {node, {bind(node, bindings, names), found}} end
+          fn node, {[bindings | outer], found} ->
+            # The previous binding is still in force while visiting the right-hand side.
+            scopes = if block_scope?(node), do: outer, else: [bind(node, bindings, names) | outer]
+            {node, {scopes, found}}
+          end
         )
 
       Enum.reverse(found)
     end)
     |> Enum.uniq()
   end
+
+  # Only mark block arguments, not ordinary keyword data that happens to use these keys.
+  defp mark_block_bodies({name, meta, args} = node) when is_list(args) do
+    if meta[:do] || name in [:if, :unless, :case, :cond, :with, :for, :try, :receive] do
+      {name, meta, List.update_at(args, -1, &mark_bodies/1)}
+    else
+      node
+    end
+  end
+
+  defp mark_block_bodies(node), do: node
+
+  defp mark_bodies(blocks) when is_list(blocks) do
+    Enum.map(blocks, fn
+      {key, body} when key in [:do, :else, :rescue, :catch, :after] ->
+        {key, {:__arc_binding_scope__, [], [body]}}
+
+      other ->
+        other
+    end)
+  end
+
+  defp mark_bodies(other), do: other
+
+  defp block_scope?({:__arc_binding_scope__, [], [_body]}), do: true
+  defp block_scope?({:->, _, _}), do: true
+  defp block_scope?(_node), do: false
 
   defp write({{:., _, [target, name]}, meta, args}, bindings, names, backed, path, lines) do
     if name in @writes and resolve(target, names.aliases) == @mongodb,
