@@ -729,6 +729,30 @@ defmodule Cratis.Arc.RehearsalsTest do
       assert body["overridePermission"] == "none"
     end
 
+    test "a caller with missing or malformed principal roles is refused" do
+      start(
+        development_host: false,
+        rehearsals: [[name: "Staging", authorize: :authenticated]],
+        switching: [allow_rehearsal_switching: true, rehearsal_roles: ["tester"]]
+      )
+
+      for role_fields <- [
+            %{roles: nil},
+            %{},
+            %{roles: "tester"},
+            %{roles: ["tester", :invalid]},
+            %{roles: ["tester" | nil]}
+          ] do
+        current_user = Map.merge(%{id: "t", name: "Tess"}, role_fields)
+
+        assert me_conn()
+               |> assign(:current_user, current_user)
+               |> in_rehearsal("Staging")
+               |> call()
+               |> refusal() == {403, "not-permitted"}
+      end
+    end
+
     test "roles that are unset, empty or only blanks add no requirement" do
       for roles <- [[], "", " , ", [" ", ""]] do
         assert {200, %{"rehearsal" => "Staging"}} = roles |> staging_for_tester() |> me()
