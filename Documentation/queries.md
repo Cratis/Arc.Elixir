@@ -120,6 +120,16 @@ Both hubs speak the same protocol (`Connected`, `Subscribe`, `Unsubscribe`, `Que
 
 A browser `WebSocket` and `EventSource` cannot set request headers, so authenticate them with cookies, which an Arc authentication handler or a plug in front of Arc can read; the showcase sample shows one that turns cookies into the identity and tenant headers.
 
+#### Subscribe in the SSE GET
+
+Set `single_request_subscribe: true` on your [Arc application](configuration.md#application-options) to let the first subscription travel with `GET /.cratis/queries/sse?subscribe=<base64url>`. Encode the UTF-8 JSON control payload `{queryId, revision, request}` as base64url, omitting `connectionId`. The first frame is still `Connected`, with `supportsSingleRequestSubscribe: true` when enabled. The subscription uses the caller, tenant and rehearsal of the GET and the ordinary query authorization pipeline. It ends when the stream closes.
+
+A credentialed GET is not preflighted by browsers. An initial subscription is accepted only from the same request scheme, host and port or an explicitly configured `allowed_websocket_origins` entry. Write internationalized hosts as ASCII `xn--` labels, as browsers send them. A request without `Origin` is allowed when `Sec-Fetch-Site` is absent or is one `same-origin`, `same-site` or `none` value; `cross-site`, an unknown value or a repeated or combined header is refused. An untrusted origin gets `403`; a disabled or malformed initial subscription gets `400`; an encoded value over 4 KiB gets `414`. Avoid putting secrets or sensitive arguments in `subscribe`: base64url is not encryption, and URLs may be logged.
+
+If a TLS-terminating proxy connects to your app over HTTP, `conn.scheme` is `http`. The same-origin check then returns `403` for the public `https` origin, even when the host and port match. List the public origin in `allowed_websocket_origins`, or configure scheme rewriting (for example, `Plug.RewriteOn` with `:x_forwarded_proto`) before Arc. Only enable rewriting behind a trusted proxy that strips or replaces client-supplied forwarded headers. Arc's origin check does not read forwarded headers itself.
+
+On the Arc TypeScript client, opt in with `querySingleRequestSubscribe`. The client uses the control POST when `Connected` omits the flag. If the initial GET fails before `Connected`, it retries opening the stream without `subscribe`. The initial subscription needs no instance affinity; control POSTs still must reach the instance that owns the stream.
+
 A subscription's `transferMode` shapes what it receives: `full` sends a snapshot every time, `delta` sends a snapshot first and afterwards only the change set (`added`, `replaced`, `removed`), and without a preference every emission carries both. The change set is computed on the hub, so a source needs nothing extra to support it.
 
 ### What triggers a re-run
@@ -147,6 +157,23 @@ result.data
 ```
 
 The result is a `Cratis.Arc.QueryResult`; `Cratis.Arc.QueryResult.to_wire/1` is the HTTP envelope, documented field by field in [Result envelopes](results.md).
+
+## Scope a query to the caller
+
+A parameter typed `{:caller_identity, part}` is filled from the authenticated caller and never from the request:
+
+```elixir
+query :my_orders, params: [user_id: {:caller_identity, :id}, status: :string] do
+  {:ok, Orders.for_user(user_id, status)}
+end
+```
+
+- `{:caller_identity, :id}` is the `sub` claim (never `principal.id`); `{:caller_identity, :user_name}` is `preferred_username`, falling back to the principal's name. Values are trimmed, and a blank value counts as missing.
+- The parameter is not a request argument: it is not bound or validated, and it is absent from the structure and the generated proxies. A request value under its name, in any casing, is silently dropped before filters, availability and the query see the arguments.
+- A caller without a usable identity (anonymous, not authenticated, or a missing claim) is not authorized: HTTP `403` with `isAuthorized: false`, before paging or argument validation, so a missing argument or a malformed `page` is still `403`. The query does not run. Server-Sent Events and WebSocket subscriptions are refused with `403` before they open, and a hub subscription is answered `Unauthorized`.
+- Any other declaration (an unknown part, options, a marker nested in a list or an optional), or a name Arc reads from the request itself (`page`, `pageSize`, `sortBy`, `sortDirection`, `waitForFirstResult`, the culture hint, the tenant query parameter) is refused at compile time or when the application registers.
+
+See [Authorization and identity](authorization-and-identity.md#scope-a-query-to-the-caller).
 
 ## Next steps
 
