@@ -74,6 +74,23 @@ defmodule Cratis.Arc.MongoDB.ReadModelWritesTest do
     assert findings(dir, body) == [delete_many: "Order"]
   end
 
+  test "reports only the write made while the variable holds a backed scope", %{tmp_dir: dir} do
+    body = """
+    defmodule Shop.Commands do
+      alias Cratis.Arc.MongoDB
+
+      def clear(ctx) do
+        scope = MongoDB.collection(ctx, Shop.Order)
+        MongoDB.delete_many(scope)
+        scope = MongoDB.collection(ctx, Shop.Note)
+        MongoDB.delete(scope, "old")
+      end
+    end
+    """
+
+    assert findings(dir, body) == [delete_many: "Order"]
+  end
+
   test "follows a piped scope", %{tmp_dir: dir} do
     body = """
     defmodule Shop.Commands do
@@ -98,6 +115,23 @@ defmodule Cratis.Arc.MongoDB.ReadModelWritesTest do
     """
 
     assert findings(dir, body) == [insert: "Order"]
+  end
+
+  test "follows an imported collection directly or through a variable", %{tmp_dir: dir} do
+    body = """
+    defmodule Shop.Commands do
+      import Cratis.Arc.MongoDB, only: [collection: 2, delete_many: 1, insert: 2]
+
+      def place(ctx, order), do: insert(collection(ctx, Shop.Order), order)
+
+      def clear(ctx) do
+        orders = collection(ctx, Shop.Order)
+        delete_many(orders)
+      end
+    end
+    """
+
+    assert findings(dir, body) == [insert: "Order", delete_many: "Order"]
   end
 
   test "reports a document of a backed model", %{tmp_dir: dir} do
@@ -191,6 +225,33 @@ defmodule Cratis.Arc.MongoDB.ReadModelWritesTest do
 
         schema do
           field :total, :integer
+        end
+      end
+      """
+
+      body =
+        "defmodule Shop.Bill do\n  def go(ctx), do: Cratis.Arc.MongoDB.insert({ctx, Shop.Invoice}, 1)\nend\n"
+
+      assert findings(dir, body, [{"invoice.ex", model}]) == [insert: "Invoice"]
+    end
+  end
+
+  test "reports a write to a read model backed by a qualified schema declaration", %{tmp_dir: dir} do
+    for {type_declaration, field_declaration} <- [
+          {"Cratis.Chronicle.Schema.from_event Shop.InvoiceRaised", "field :total, :integer"},
+          {"ChronicleSchema.from_event Shop.InvoiceRaised", "field :total, :integer"},
+          {"", "ChronicleSchema.field :total, :integer, count: Shop.InvoiceRaised"}
+        ] do
+      model = """
+      defmodule Shop.Invoice do
+        use Cratis.Chronicle.ReadModels.ReadModel
+        alias Cratis.Chronicle.Schema, as: ChronicleSchema
+        require ChronicleSchema
+
+        #{type_declaration}
+
+        schema do
+          #{field_declaration}
         end
       end
       """
