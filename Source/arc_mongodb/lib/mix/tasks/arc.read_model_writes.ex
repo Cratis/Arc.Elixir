@@ -11,7 +11,8 @@ defmodule Mix.Tasks.Arc.ReadModelWrites do
       mix arc.read_model_writes lib test
       mix arc.read_model_writes --warn
 
-  Without paths it checks `lib`. It exits with a failure when it finds a write; `--warn` reports the findings and
+  Without paths it checks `lib`, or the `lib` of every application at the root of an umbrella project. A path that
+  does not exist fails the task. It exits with a failure when it finds a write; `--warn` reports the findings and
   succeeds. See `Cratis.Arc.MongoDB.ReadModelWrites` for what it recognizes.
   """
 
@@ -22,7 +23,19 @@ defmodule Mix.Tasks.Arc.ReadModelWrites do
   @impl Mix.Task
   def run(args) do
     {options, paths} = OptionParser.parse!(args, strict: [warn: :boolean])
-    findings = ReadModelWrites.check(if paths == [], do: ["lib"], else: paths)
+    paths = if paths == [], do: default_paths(), else: paths
+
+    case Enum.reject(paths, &File.exists?/1) do
+      [] ->
+        :ok
+
+      missing ->
+        Mix.raise(
+          "No such path to check for #{ReadModelWrites.rule()}: #{Enum.join(missing, ", ")}"
+        )
+    end
+
+    findings = ReadModelWrites.check(paths)
 
     Enum.each(findings, &Mix.shell().info(ReadModelWrites.format(&1)))
 
@@ -31,5 +44,11 @@ defmodule Mix.Tasks.Arc.ReadModelWrites do
         "#{length(findings)} write(s) to Chronicle-backed read models (#{ReadModelWrites.rule()})"
       )
     end
+  end
+
+  defp default_paths do
+    if Mix.Project.umbrella?(),
+      do: Path.wildcard(Path.join(Mix.Project.config()[:apps_path] || "apps", "*/lib")),
+      else: ["lib"]
   end
 end

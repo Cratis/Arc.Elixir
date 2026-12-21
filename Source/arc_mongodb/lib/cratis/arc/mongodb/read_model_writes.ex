@@ -10,11 +10,15 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
 
   Run it with `mix arc.read_model_writes`, for example in CI. The check reads the source without compiling it.
 
-  A module is a Chronicle-backed read model when a `use Cratis.Chronicle.Projection, model: Model` or
-  `use Cratis.Chronicle.Reducer, model: Model` in any checked file names it. A write is a call of `insert`,
+  A module is a Chronicle-backed read model when a `use Cratis.Chronicle.Projections.Projection, model: Model` or
+  `use Cratis.Chronicle.Reducers.Reducer, model: Model` in any checked file names it, or when it is a model-bound
+  read model: it uses `Cratis.Chronicle.ReadModels.ReadModel` and declares how events project into it, with
+  `define/1`, a type-level declaration such as `from_event` or `removed_with_event`, or a field option such as
+  `set_from:`, `count:` or `children_from:`. A write is a call of `insert`,
   `insert_many`, `save`, `update`, `update_many`, `delete` or `delete_many` of `Cratis.Arc.MongoDB` whose scope is
   `{ctx, Model}`, `MongoDB.collection(ctx, Model)` or a variable bound to either, or whose document is a
-  `%Model{}` literal. A line with `# arc:disable ARCCHR0041` is skipped.
+  `%Model{}` literal, in a function, a `test` or `setup` block or top-level script code. A line with
+  `# arc:disable ARCCHR0041` is skipped.
 
   Models are matched by the last segment of their module name. The check does not follow a scope handed to a function
   as an argument, a model chosen at runtime or a connection you open yourself, so it is a guardrail on visible
@@ -24,7 +28,33 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
   @rule "ARCCHR0041"
   @writes [:insert, :insert_many, :save, :update, :update_many, :delete, :delete_many]
   @mongodb [:Cratis, :Arc, :MongoDB]
-  @backing [[:Cratis, :Chronicle, :Projection], [:Cratis, :Chronicle, :Reducer]]
+  @backing [
+    [:Cratis, :Chronicle, :Projections, :Projection],
+    [:Cratis, :Chronicle, :Reducers, :Reducer]
+  ]
+  @read_model [:Cratis, :Chronicle, :ReadModels, :ReadModel]
+  @type_declarations [
+    :from_event,
+    :removed_with_event,
+    :removed_with_join_event,
+    :enters_on_event,
+    :variant_of_identity
+  ]
+  @field_declarations [
+    :set_from,
+    :set_value,
+    :set_from_context,
+    :set_from_event_source_id,
+    :add_from,
+    :subtract_from,
+    :increment,
+    :decrement,
+    :count,
+    :clear_with,
+    :from_every,
+    :join,
+    :children_from
+  ]
 
   defmodule Finding do
     @moduledoc "One write to a Chronicle-backed read model."
@@ -102,7 +132,57 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
           {node, found}
       end)
 
+    models ++ model_bound(ast, aliases)
+  end
+
+  # A read model module that declares its own projection.
+  defp model_bound(ast, aliases) do
+    {_, models} =
+      Macro.prewalk(ast, [], fn
+        {:defmodule, _, [{:__aliases__, _, parts}, [do: body]]} = node, found ->
+          statements = statements(body)
+
+          if reads_model?(statements, aliases) and declares_projection?(statements),
+            do: {node, [parts |> List.last() |> Atom.to_string() | found]},
+            else: {node, found}
+
+        node, found ->
+          {node, found}
+      end)
+
     models
+  end
+
+  defp statements({:__block__, _, statements}), do: statements
+  defp statements(statement), do: [statement]
+
+  defp reads_model?(statements, aliases) do
+    Enum.any?(statements, fn
+      {:use, _, [target | _]} -> resolve(target, aliases) == @read_model
+      _ -> false
+    end)
+  end
+
+  defp declares_projection?(statements) do
+    Enum.any?(statements, fn
+      {declaration, _, [_ | _]} when declaration in @type_declarations -> true
+      {:def, _, [{:define, _, [_]} | _]} -> true
+      {:def, _, [{:when, _, [{:define, _, [_]} | _]} | _]} -> true
+      statement -> declares_field_projection?(statement)
+    end)
+  end
+
+  defp declares_field_projection?(statement) do
+    {_, found} =
+      Macro.prewalk(statement, false, fn
+        {:field, _, [_name, _type, options]} = node, acc when is_list(options) ->
+          {node, acc or Enum.any?(@field_declarations, &Keyword.has_key?(options, &1))}
+
+        node, acc ->
+          {node, acc}
+      end)
+
+    found
   end
 
   # -- Writes ---------------------------------------------------------------------------------------
@@ -113,7 +193,7 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
     lines = String.split(text, "\n")
 
     ast
-    |> function_bodies()
+    |> units()
     |> Enum.flat_map(fn body ->
       body = unpipe(body)
       bindings = bindings(body, aliases)
@@ -209,17 +289,25 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
     found
   end
 
-  defp function_bodies(ast) do
-    {_, bodies} =
+  # Each function, `test` and `setup` block is a unit of its own, so a binding stays in it; the rest of the file,
+  # top-level script code included, is one more.
+  defp units(ast) do
+    {rest, bodies} =
       Macro.prewalk(ast, [], fn
-        {kind, _, [_head, body]} = node, acc when kind in [:def, :defp, :defmacro, :defmacrop] ->
-          {node, [body | acc]}
+        {kind, _, [_head, body]}, acc when kind in [:def, :defp, :defmacro, :defmacrop] ->
+          {nil, [body | acc]}
+
+        {kind, _, [_ | _] = args} = node, acc when kind in [:test, :setup, :setup_all] ->
+          case List.last(args) do
+            [do: body] -> {nil, [body | acc]}
+            _ -> {node, acc}
+          end
 
         node, acc ->
           {node, acc}
       end)
 
-    Enum.reverse(bodies)
+    Enum.reverse(bodies) ++ [rest]
   end
 
   # a |> f(b) becomes f(a, b), so a piped scope is seen as the first argument.
