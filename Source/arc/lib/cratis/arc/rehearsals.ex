@@ -50,7 +50,7 @@ defmodule Cratis.Arc.Rehearsals do
       the rehearsal's gates, see `Cratis.Arc.Switching`
 
   A request that asks for a rehearsal it may not use is refused with `403` and the body
-  `{"refusal": "not-available" | "forbidden" | "switching-not-allowed" | "undeclared" | "not-proven"}`, never
+  `{"refusal": "not-available" | "forbidden" | "not-permitted" | "switching-not-allowed" | "undeclared" | "not-proven"}`, never
   run in production instead. `x-cratis-branch` is never read: only code enters a branch, see
   `Cratis.Arc.Branches`.
 
@@ -239,6 +239,7 @@ defmodule Cratis.Arc.Rehearsals do
     * `:switching_not_allowed` - the application does not allow rehearsal switching
     * `:not_available` - the rehearsal is not available to the caller (ask the operator)
     * `:forbidden` - the caller does not satisfy its authorization (ask the application owner)
+    * `:not_permitted` - the caller holds none of the application's `rehearsal_roles`
   """
   @type refusal ::
           :malformed
@@ -247,6 +248,7 @@ defmodule Cratis.Arc.Rehearsals do
           | :switching_not_allowed
           | :not_available
           | :forbidden
+          | :not_permitted
 
   @doc """
   The wire form of a refusal, as the `403` body `{"refusal": ...}` carries it. A malformed header is reported as
@@ -256,6 +258,7 @@ defmodule Cratis.Arc.Rehearsals do
   def refusal_to_wire(:not_available), do: "not-available"
   def refusal_to_wire(:switching_not_allowed), do: "switching-not-allowed"
   def refusal_to_wire(:not_proven), do: "not-proven"
+  def refusal_to_wire(:not_permitted), do: "not-permitted"
   def refusal_to_wire(refusal) when refusal in [:undeclared, :malformed], do: "undeclared"
   def refusal_to_wire(_forbidden), do: "forbidden"
 
