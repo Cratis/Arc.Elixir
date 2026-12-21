@@ -28,6 +28,8 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
 
   @rule "ARCCHR0041"
   @writes [:insert, :insert_many, :save, :update, :update_many, :delete, :delete_many]
+  @short_circuit_ops [:&&, :||, :and, :or]
+  @kernel_scope_macros [:if, :unless | @short_circuit_ops]
   @mongodb [:Cratis, :Arc, :MongoDB]
   @backing [
     [:Cratis, :Chronicle, :Projections, :Projection],
@@ -222,7 +224,7 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
             # A block inherits the current bindings. Changes are local to this frame.
             scopes = if block_scope?(node), do: [bindings | scopes], else: scopes
 
-            {mark_block_bodies(node),
+            {mark_scopes(node, aliases),
              {scopes, write(node, bindings, names, backed, path, lines) ++ found}}
           end,
           fn node, {[bindings | outer], found} ->
@@ -237,28 +239,86 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
     |> Enum.uniq()
   end
 
-  # Only mark block arguments, not ordinary keyword data that happens to use these keys.
-  defp mark_block_bodies({name, meta, args} = node) when is_list(args) do
-    if meta[:do] || name in [:if, :unless, :case, :cond, :with, :for, :try, :receive] do
-      {name, meta, List.update_at(args, -1, &mark_bodies/1)}
-    else
-      node
+  defp mark_scopes({call, meta, args}, aliases) when is_list(args) do
+    args =
+      case {control_form(call, aliases), args} do
+        {form, args} when form in [:with, :for] ->
+          qualifier_scopes(form, args)
+
+        {op, [left, right]} when op in @short_circuit_ops ->
+          [left, binding_scope(right)]
+
+        {form, args} when form in [:if, :unless, :case, :cond, :try, :receive] ->
+          List.update_at(args, -1, &mark_bodies/1)
+
+        {_, args} ->
+          # Only mark block arguments, not ordinary keyword data that happens to use these keys.
+          if meta[:do], do: List.update_at(args, -1, &mark_bodies/1), else: args
+      end
+
+    {call, meta, args}
+  end
+
+  defp mark_scopes(node, _aliases), do: node
+
+  defp control_form({:., _, [Kernel, name]}, _aliases) when name in @kernel_scope_macros, do: name
+
+  defp control_form({:., _, [target, name]}, aliases) when name in @kernel_scope_macros do
+    case resolve(target, aliases) do
+      [:Kernel] -> name
+      [Elixir, :Kernel] -> name
+      _ -> nil
     end
   end
 
-  defp mark_block_bodies(node), do: node
+  defp control_form(name, _aliases), do: name
+
+  defp qualifier_scopes(form, args) do
+    {qualifiers, blocks} = split_block_args(args)
+    qualifiers = Enum.map(qualifiers, &mark_generator/1)
+    {body, options} = Enum.split_with(blocks, &match?({:do, _}, &1))
+
+    case form do
+      # A failed with qualifier runs else from the bindings before the with.
+      :with -> [binding_scope(qualifiers ++ body), mark_bodies(options)]
+      # Comprehension options are evaluated before the generators and filters, in the same scope.
+      :for -> [binding_scope(options ++ qualifiers ++ body)]
+    end
+  end
+
+  defp split_block_args(args) do
+    case Enum.split(args, -1) do
+      {qualifiers, [blocks]} when is_list(blocks) ->
+        # Keyword options and a do/end block are separate AST arguments.
+        case Enum.split(qualifiers, -1) do
+          {qualifiers, [options]} when is_list(options) -> {qualifiers, options ++ blocks}
+          _ -> {qualifiers, blocks}
+        end
+
+      _ ->
+        {args, []}
+    end
+  end
+
+  # A match or generator's input can rebind variables while evaluating it, but not in later qualifiers.
+  defp mark_generator({:<-, meta, [left, right]}), do: {:<-, meta, [left, binding_scope(right)]}
+
+  defp mark_generator({:<<>>, meta, segments}) do
+    {:<<>>, meta, List.update_at(segments, -1, &mark_generator/1)}
+  end
+
+  defp mark_generator(qualifier), do: qualifier
 
   defp mark_bodies(blocks) when is_list(blocks) do
     Enum.map(blocks, fn
-      {key, body} when key in [:do, :else, :rescue, :catch, :after] ->
-        {key, {:__arc_binding_scope__, [], [body]}}
-
-      other ->
-        other
+      {key, body} when key in [:do, :else, :rescue, :catch, :after] -> {key, binding_scope(body)}
+      other -> other
     end)
   end
 
   defp mark_bodies(other), do: other
+
+  defp binding_scope(body), do: {:__arc_binding_scope__, [], [body]}
 
   defp block_scope?({:__arc_binding_scope__, [], [_body]}), do: true
   defp block_scope?({:->, _, _}), do: true
