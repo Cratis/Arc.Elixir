@@ -16,6 +16,9 @@ defmodule Cratis.Arc.Plug.SseHub do
       or revision-replaces a subscription on the stream.
     * `POST /.cratis/queries/sse/unsubscribe` with `{connectionId, queryId, revision}` cancels one.
 
+  With `single_request_subscribe: true`, an origin-checked GET can also carry the first
+  subscription in `subscribe`; that subscription uses the GET's request context.
+
   Closing the stream ends every subscription it owns. A control request for an unknown connection,
   or from a caller other than the one that opened the stream, is answered `404` (the same status
   for both, so a connection id is never confirmed to someone else). The caller is compared on the
@@ -38,7 +41,7 @@ defmodule Cratis.Arc.Plug.SseHub do
 
   @doc false
   # Opens the stream in the calling process, which lives as long as the connection.
-  def stream(conn, app, ctx) do
+  def stream(conn, app, ctx, {enabled?, initial_subscription} \\ {false, nil}) do
     id = Cratis.Arc.Context.new_correlation_id()
     owner = %{principal_id: ctx.principal.id, authenticated?: ctx.principal.authenticated?}
 
@@ -53,14 +56,21 @@ defmodule Cratis.Arc.Plug.SseHub do
 
         session = HubSession.new(app, ctx)
 
-        case write(conn, [HubSession.connected(id)]) do
-          {:ok, conn} -> loop(conn, session)
+        case write(conn, [HubSession.connected(id, enabled?)]) do
+          {:ok, conn} -> start_stream(conn, session, initial_subscription)
           {:error, _closed} -> conn
         end
 
       {:error, _already} ->
         send_resp(conn, 500, "")
     end
+  end
+
+  defp start_stream(conn, session, nil), do: loop(conn, session)
+
+  defp start_stream(conn, session, subscription) do
+    {_status, messages, session} = control_message(session, :subscribe, subscription, session.ctx)
+    continue(conn, session, messages)
   end
 
   @doc false

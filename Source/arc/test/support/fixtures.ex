@@ -169,6 +169,46 @@ defmodule ArcFixtures.Identity.Tenants do
   def tenants, do: [%Cratis.Arc.Identity.Tenant{id: "acme", name: "ACME"}]
 end
 
+defmodule ArcFixtures.Journal.EntryWritten do
+  use Cratis.Chronicle.Events.EventType, id: "entry-written"
+
+  schema do
+    field :text, :string
+  end
+end
+
+defmodule ArcFixtures.Journal.EntryStruck do
+  use Cratis.Chronicle.Events.EventType, id: "entry-struck"
+
+  schema do
+  end
+end
+
+defmodule ArcFixtures.Journal.Entry do
+  # A read model that projects its own events (`define/1`), not a reducer or a projection module.
+  use Cratis.Chronicle.ReadModels.ReadModel
+
+  schema do
+    field :text, :string
+  end
+
+  @impl true
+  def define(projection) do
+    projection
+    |> from(ArcFixtures.Journal.EntryWritten)
+    |> removed_with(ArcFixtures.Journal.EntryStruck)
+  end
+end
+
+defmodule ArcFixtures.Journal.Reading.Entries do
+  @moduledoc "Queries over the journal."
+  use Cratis.Arc.ReadModel, model: ArcFixtures.Journal.Entry
+
+  query :all_entries do
+    {:ok, []}
+  end
+end
+
 defmodule ArcFixtures.App do
   use Cratis.Arc.Application,
     otp_app: :cratis_arc,
@@ -177,6 +217,7 @@ defmodule ArcFixtures.App do
       ArcFixtures.Authors.Registration.RenameAuthor,
       ArcFixtures.Authors.Registration.Explode,
       ArcFixtures.Authors.Listing.Authors,
+      ArcFixtures.Journal.Reading.Entries,
       ArcFixtures.Identity.Details,
       ArcFixtures.Identity.Provider,
       ArcFixtures.Identity.Users,
