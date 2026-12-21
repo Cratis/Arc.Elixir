@@ -133,6 +133,8 @@ defmodule Cratis.Arc.Application do
       tenancy: [],
       correlation_header: "x-correlation-id",
       max_body_bytes: 1_000_000,
+      single_request_subscribe: false,
+      allowed_websocket_origins: nil,
       introspection: :authenticated,
       event_model: false,
       event_model_apps: [],

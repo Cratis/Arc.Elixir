@@ -50,12 +50,12 @@ Arc for Elixir works with Chronicle only. It is part of the Cratis family of Arc
 defp deps do
   [
     {:cratis_arc, "~> 2.0"},
-    {:cratis_chronicle, "~> 5.3"}
+    {:cratis_chronicle, "~> 5.6"}
   ]
 end
 ```
 
-Arc needs Elixir 1.18 or later and Chronicle for Elixir 5.3. Coming from Arc 1.x, run `mix arc.upgrade`; see [Upgrading](Documentation/upgrading.md). Phoenix, Phoenix.HTML and Phoenix LiveView are optional: the LiveView support compiles only when `phoenix_live_view` is a dependency. CI builds and tests with Elixir 1.19.5 on Erlang/OTP 28.5.
+Arc needs Elixir 1.18 or later and Chronicle for Elixir 5.6. Coming from Arc 1.x, run `mix arc.upgrade`; see [Upgrading](Documentation/upgrading.md). Phoenix, Phoenix.HTML and Phoenix LiveView are optional: the LiveView support compiles only when `phoenix_live_view` is a dependency. CI builds and tests with Elixir 1.19.5 on Erlang/OTP 28.5.
 
 ## Code analysis
 
