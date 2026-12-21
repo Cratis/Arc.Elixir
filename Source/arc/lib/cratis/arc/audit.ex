@@ -15,7 +15,7 @@ defmodule Cratis.Arc.Audit do
   | `:rehearsal_revalidation_refused` | 9102 | AuthProxy revalidates an earlier selection with `purpose=revalidate` and it no longer holds |
 
   A refused selection or revalidation carries why in `refusal`: `not-available`, `forbidden`,
-  `switching-not-allowed`, `undeclared` or `not-proven`.
+  `not-permitted`, `switching-not-allowed`, `undeclared` or `not-proven`.
   | `:tenant_selection_confirmed`, `:tenant_selection_refused`, `:tenant_revalidation_refused` | 9103–9105 | Recorded by a host that confirms tenant selections |
   | `:non_default_context_accepted` | 9106 | A host reached directly, in development or through the switching policy, runs a request in a rehearsal |
   | `:availability_overrides_used` | 9107 | A request carries availability overrides the caller may apply |

@@ -627,13 +627,25 @@ defmodule Cratis.Arc.CallerIdentityTest do
       end
     end
 
-    test "refuses a name that collides with the tenant query parameter at registration" do
-      previous = Application.get_env(:cratis_arc, ArcCaller.TenantApp)
-      on_exit(fn -> Application.delete_env(:cratis_arc, ArcCaller.TenantApp) && previous end)
-      Application.put_env(:cratis_arc, ArcCaller.TenantApp, tenancy: [resolver: :query])
+    for {label, tenancy} <- [
+          {"the query resolver", [resolver: :query]},
+          {"a header resolver", [resolver: :header]},
+          {"no tenancy configuration", []}
+        ] do
+      test "refuses a name that collides with the tenant query parameter at registration with #{label}" do
+        previous = Application.get_env(:cratis_arc, ArcCaller.TenantApp)
 
-      assert_raise ArgumentError, ~r/tenant query parameter/, fn ->
-        Cratis.Arc.Application.refresh(ArcCaller.TenantApp)
+        on_exit(fn ->
+          if previous,
+            do: Application.put_env(:cratis_arc, ArcCaller.TenantApp, previous),
+            else: Application.delete_env(:cratis_arc, ArcCaller.TenantApp)
+        end)
+
+        Application.put_env(:cratis_arc, ArcCaller.TenantApp, tenancy: unquote(tenancy))
+
+        assert_raise ArgumentError, ~r/tenant query parameter/, fn ->
+          Cratis.Arc.Application.refresh(ArcCaller.TenantApp)
+        end
       end
     end
   end

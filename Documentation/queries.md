@@ -168,10 +168,10 @@ query :my_orders, params: [user_id: {:caller_identity, :id}, status: :string] do
 end
 ```
 
-- `{:caller_identity, :id}` is the `sub` claim (never `principal.id`); `{:caller_identity, :user_name}` is `preferred_username`, falling back to the principal's name. Values are trimmed, and a blank value counts as missing.
+- `{:caller_identity, :id}` is the `sub` claim (never `principal.id`); `{:caller_identity, :user_name}` is `preferred_username`, falling back to the principal's name. The value is injected exactly as the principal carries it; whitespace only decides whether it is blank, and a blank value counts as missing.
 - The parameter is not a request argument: it is not bound or validated, and it is absent from the structure and the generated proxies. A request value under its name, in any casing, is silently dropped before filters, availability and the query see the arguments.
 - A caller without a usable identity (anonymous, not authenticated, or a missing claim) is not authorized: HTTP `403` with `isAuthorized: false`, before paging or argument validation, so a missing argument or a malformed `page` is still `403`. The query does not run. Server-Sent Events and WebSocket subscriptions are refused with `403` before they open, and a hub subscription is answered `Unauthorized`.
-- Any other declaration (an unknown part, options, a marker nested in a list or an optional), or a name Arc reads from the request itself (`page`, `pageSize`, `sortBy`, `sortDirection`, `waitForFirstResult`, the culture hint, the tenant query parameter) is refused at compile time or when the application registers.
+- Any other declaration (an unknown part, options, a marker nested in a list or an optional), or a name Arc reads from the request itself (`page`, `pageSize`, `sortBy`, `sortDirection`, `waitForFirstResult`, `waitForFirstResultTimeout`, the culture hint `ui-culture` and its internal twin `_cratisUiCulture`, and the tenant query parameter whichever tenancy resolver is configured) is refused at compile time or when the application registers.
 
 See [Authorization and identity](authorization-and-identity.md#scope-a-query-to-the-caller).
 

@@ -116,3 +116,12 @@ end
 A MongoDB document keeps its own `types:` on `use Cratis.Arc.MongoDB.Document`. A plain struct has its types inferred from its defaults; to give it another type, such as a UUID, `use Cratis.Chronicle.Schema` and declare its fields in a `schema` block. See [React and generated proxies](react-proxies.md#type-mapping).
 
 **Arc requires Chronicle for Elixir 5.0.** Event types and read models declare their fields in a `schema` block, reducers and reactors handle the events their clauses match, projections are `define/1` pipelines, and an artifact without `id:` gets a derived kebab-case id. [Upgrading Chronicle for Elixir](https://github.com/Cratis/Chronicle.Elixir/blob/main/Documentation/upgrading.md) covers each change.
+
+## Later 2.x changes
+
+Releases after 2.0 changed these defaults. Check them when you move to the latest 2.x:
+
+- **Chronicle for Elixir 5.6.** `mix.exs` of `cratis_arc` requires `{:cratis_chronicle, "~> 5.6"}`.
+- **Development hosts and the event model explorer are opt-in.** The Mix `:dev` environment no longer turns either on, and `:auto` is rejected. Set `development_host: true` and `event_model: true` in `config/dev.exs` to keep them while developing. See [Configuration](configuration.md#application-options).
+- **Switching is decided per rehearsal, and availability overrides are sent per request.** The `switching:` options `rehearsal_roles`, `override_roles` and `override_permission` are removed, and so is `POST /.cratis/availability/overrides`. See [Rehearsals](rehearsals.md) and [Availability](availability.md).
+- **MongoDB collections are plural**, as on .NET: `Book` is `Books`. Pass `naming_policy: {:camel_case, pluralize: false}` or `collection:` to keep singular names. See [MongoDB](mongodb.md).
