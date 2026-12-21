@@ -16,8 +16,9 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
   `define/1`, a type-level declaration such as `from_event` or `removed_with_event`, or a field option such as
   `set_from:`, `count:` or `children_from:`. A write is a call of `insert`,
   `insert_many`, `save`, `update`, `update_many`, `delete` or `delete_many` of `Cratis.Arc.MongoDB` whose scope is
-  `{ctx, Model}`, `MongoDB.collection(ctx, Model)` or a variable bound to either, or whose document is a
-  `%Model{}` literal, in a function, a `test` or `setup` block or top-level script code. A line with
+  `{ctx, Model}`, a qualified `MongoDB.collection(ctx, Model)` or imported `collection(ctx, Model)` call,
+  or a variable bound to one of those, or whose document is a `%Model{}` literal, in a function, a `test` or
+  `setup` block or top-level script code. A line with
   `# arc:disable ARCCHR0041` is skipped.
 
   Models are matched by the last segment of their module name. The check does not follow a scope handed to a function
@@ -33,6 +34,7 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
     [:Cratis, :Chronicle, :Reducers, :Reducer]
   ]
   @read_model [:Cratis, :Chronicle, :ReadModels, :ReadModel]
+  @schema [:Cratis, :Chronicle, :Schema]
   @type_declarations [
     :from_event,
     :removed_with_event,
@@ -142,7 +144,7 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
         {:defmodule, _, [{:__aliases__, _, parts}, [do: body]]} = node, found ->
           statements = statements(body)
 
-          if reads_model?(statements, aliases) and declares_projection?(statements),
+          if reads_model?(statements, aliases) and declares_projection?(statements, aliases),
             do: {node, [parts |> List.last() |> Atom.to_string() | found]},
             else: {node, found}
 
@@ -163,77 +165,85 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
     end)
   end
 
-  defp declares_projection?(statements) do
+  defp declares_projection?(statements, aliases) do
     Enum.any?(statements, fn
-      {declaration, _, [_ | _]} when declaration in @type_declarations -> true
-      {:def, _, [{:define, _, [_]} | _]} -> true
-      {:def, _, [{:when, _, [{:define, _, [_]} | _]} | _]} -> true
-      statement -> declares_field_projection?(statement)
+      {:def, _, [{:define, _, [_]} | _]} ->
+        true
+
+      {:def, _, [{:when, _, [{:define, _, [_]} | _]} | _]} ->
+        true
+
+      statement ->
+        case schema_call(statement, aliases) do
+          {declaration, [_ | _]} when declaration in @type_declarations -> true
+          _ -> declares_field_projection?(statement, aliases)
+        end
     end)
   end
 
-  defp declares_field_projection?(statement) do
+  defp declares_field_projection?(statement, aliases) do
     {_, found} =
-      Macro.prewalk(statement, false, fn
-        {:field, _, [_name, _type, options]} = node, acc when is_list(options) ->
-          {node, acc or Enum.any?(@field_declarations, &Keyword.has_key?(options, &1))}
+      Macro.prewalk(statement, false, fn node, acc ->
+        case schema_call(node, aliases) do
+          {:field, [_name, _type, options]} when is_list(options) ->
+            {node, acc or Enum.any?(@field_declarations, &Keyword.has_key?(options, &1))}
 
-        node, acc ->
-          {node, acc}
+          _ ->
+            {node, acc}
+        end
       end)
 
     found
   end
 
+  defp schema_call({{:., _, [target, name]}, _, args}, aliases) do
+    if resolve(target, aliases) == @schema, do: {name, args}
+  end
+
+  defp schema_call({name, _, args}, _aliases) when is_atom(name), do: {name, args}
+  defp schema_call(_node, _aliases), do: nil
+
   # -- Writes ---------------------------------------------------------------------------------------
 
   defp findings(path, text, ast, backed) do
     aliases = aliases(ast)
-    imports_mongodb? = imports_mongodb?(ast, aliases)
+    names = %{aliases: aliases, imports_mongodb?: imports_mongodb?(ast, aliases)}
     lines = String.split(text, "\n")
 
     ast
     |> units()
     |> Enum.flat_map(fn body ->
-      body = unpipe(body)
-      bindings = bindings(body, aliases)
+      {_, {_, found}} =
+        Macro.traverse(
+          unpipe(body),
+          {%{}, []},
+          fn node, {bindings, found} ->
+            {node, {bindings, write(node, bindings, names, backed, path, lines) ++ found}}
+          end,
+          # The previous binding is still in force while visiting the right-hand side.
+          fn node, {bindings, found} -> {node, {bind(node, bindings, names), found}} end
+        )
 
-      {_, found} =
-        Macro.prewalk(body, [], fn node, acc ->
-          {node, acc ++ write(node, bindings, aliases, imports_mongodb?, backed, path, lines)}
-        end)
-
-      found
+      Enum.reverse(found)
     end)
     |> Enum.uniq()
   end
 
-  defp write(
-         {{:., _, [target, name]}, meta, args},
-         bindings,
-         aliases,
-         _imports?,
-         backed,
-         path,
-         lines
-       ) do
-    if name in @writes and resolve(target, aliases) == @mongodb,
-      do: judge(name, meta, args, bindings, aliases, backed, path, lines),
+  defp write({{:., _, [target, name]}, meta, args}, bindings, names, backed, path, lines) do
+    if name in @writes and resolve(target, names.aliases) == @mongodb,
+      do: judge(name, meta, args, bindings, names, backed, path, lines),
       else: []
   end
 
-  defp write({name, meta, args}, bindings, aliases, imports?, backed, path, lines)
-       when is_atom(name) do
-    if imports? and name in @writes and is_list(args),
-      do: judge(name, meta, args, bindings, aliases, backed, path, lines),
-      else: []
-  end
+  defp write({name, meta, args}, bindings, %{imports_mongodb?: true} = names, backed, path, lines)
+       when name in @writes and is_list(args),
+       do: judge(name, meta, args, bindings, names, backed, path, lines)
 
-  defp write(_node, _bindings, _aliases, _imports?, _backed, _path, _lines), do: []
+  defp write(_node, _bindings, _names, _backed, _path, _lines), do: []
 
-  defp judge(name, meta, [scope | rest], bindings, aliases, backed, path, lines) do
+  defp judge(name, meta, [scope | rest], bindings, names, backed, path, lines) do
     candidates = [
-      scope_model(scope, bindings, aliases) | Enum.map(rest, &struct_model(&1, aliases))
+      scope_model(scope, bindings, names) | Enum.map(rest, &struct_model(&1, names.aliases))
     ]
 
     with model when is_binary(model) <- Enum.find(candidates, &(&1 in backed)),
@@ -245,7 +255,7 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
     end
   end
 
-  defp judge(_name, _meta, _args, _bindings, _aliases, _backed, _path, _lines), do: []
+  defp judge(_name, _meta, _args, _bindings, _names, _backed, _path, _lines), do: []
 
   defp suppressed?(lines, line) do
     case Enum.at(lines, line - 1) do
@@ -254,40 +264,40 @@ defmodule Cratis.Arc.MongoDB.ReadModelWrites do
     end
   end
 
-  # {ctx, Model}, MongoDB.collection(ctx, Model) or a variable bound to either.
-  defp scope_model({_ctx, model}, _bindings, aliases), do: last(model, aliases)
+  # {ctx, Model}, a qualified or imported MongoDB.collection call, or a variable bound to either.
+  defp scope_model({_ctx, model}, _bindings, names), do: last(model, names.aliases)
 
-  defp scope_model({:{}, _, [_ctx, model | _]}, _bindings, aliases), do: last(model, aliases)
+  defp scope_model({:{}, _, [_ctx, model | _]}, _bindings, names), do: last(model, names.aliases)
 
-  defp scope_model({{:., _, [target, :collection]}, _, [_ctx, model | _]}, _bindings, aliases) do
-    if resolve(target, aliases) == @mongodb, do: last(model, aliases)
+  defp scope_model({{:., _, [target, :collection]}, _, [_ctx, model | _]}, _bindings, names) do
+    if resolve(target, names.aliases) == @mongodb, do: last(model, names.aliases)
   end
 
-  defp scope_model({name, _, context}, bindings, _aliases)
+  defp scope_model(
+         {:collection, _, [_ctx, model | _]},
+         _bindings,
+         %{imports_mongodb?: true} = names
+       ),
+       do: last(model, names.aliases)
+
+  defp scope_model({name, _, context}, bindings, _names)
        when is_atom(name) and is_atom(context),
        do: Map.get(bindings, name)
 
-  defp scope_model(_scope, _bindings, _aliases), do: nil
+  defp scope_model(_scope, _bindings, _names), do: nil
 
   defp struct_model({:%, _, [model, _fields]}, aliases), do: last(model, aliases)
   defp struct_model(_other, _aliases), do: nil
 
-  defp bindings(body, aliases) do
-    {_, found} =
-      Macro.prewalk(body, %{}, fn
-        {:=, _, [{name, _, context}, value]} = node, acc
-        when is_atom(name) and is_atom(context) ->
-          case scope_model(value, acc, aliases) do
-            nil -> {node, acc}
-            model -> {node, Map.put(acc, name, model)}
-          end
-
-        node, acc ->
-          {node, acc}
-      end)
-
-    found
+  defp bind({:=, _, [{name, _, context}, value]}, bindings, names)
+       when is_atom(name) and is_atom(context) do
+    case scope_model(value, bindings, names) do
+      nil -> Map.delete(bindings, name)
+      model -> Map.put(bindings, name, model)
+    end
   end
+
+  defp bind(_node, bindings, _names), do: bindings
 
   # Each function, `test` and `setup` block is a unit of its own, so a binding stays in it; the rest of the file,
   # top-level script code included, is one more.
