@@ -50,7 +50,13 @@ defmodule Cratis.Arc.Principal do
     }
   end
 
-  @doc "Whether the principal has at least one of the given roles."
+  @doc "Whether the principal has at least one of the given roles. Malformed roles grant none."
   @spec in_any_role?(t(), [String.t()]) :: boolean()
-  def in_any_role?(%__MODULE__{roles: roles}, wanted), do: Enum.any?(wanted, &(&1 in roles))
+  def in_any_role?(%__MODULE__{roles: roles}, wanted) do
+    binary_role_list?(roles) and Enum.any?(wanted, &(&1 in roles))
+  end
+
+  defp binary_role_list?([]), do: true
+  defp binary_role_list?([role | rest]) when is_binary(role), do: binary_role_list?(rest)
+  defp binary_role_list?(_other), do: false
 end
