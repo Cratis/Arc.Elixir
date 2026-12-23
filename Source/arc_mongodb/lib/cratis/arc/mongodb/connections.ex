@@ -241,6 +241,8 @@ defmodule Cratis.Arc.MongoDB.Connections do
     parsed =
       if options.direct_connection == true, do: Keyword.put(parsed, :type, :single), else: parsed
 
+    parsed = with_tls_options(parsed, options)
+
     case resolved.identity do
       %{user_name: user, password: password} when is_binary(user) ->
         auth_source = parsed[:auth_source] || connection_database(resolved) || "admin"
@@ -249,6 +251,44 @@ defmodule Cratis.Arc.MongoDB.Connections do
 
       _ ->
         parsed
+    end
+  end
+
+  # A connection that uses TLS verifies the server. The driver hands `:ssl.connect/3` only the options it is given, and
+  # OTP 26 and later refuse `verify_peer` without a trust store, so no option means no connection to Atlas.
+  defp with_tls_options(parsed, options) do
+    cond do
+      parsed[:ssl] != true and parsed[:tls] != true -> parsed
+      options.ssl_opts != nil -> Keyword.put(parsed, :ssl_opts, options.ssl_opts)
+      Keyword.has_key?(parsed, :ssl_opts) -> parsed
+      true -> Keyword.put(parsed, :ssl_opts, default_tls_options())
+    end
+  end
+
+  @doc false
+  # The operating system's trusted authorities, else the ones `CAStore` carries when the application has it.
+  def default_tls_options do
+    trust =
+      try do
+        [cacerts: :public_key.cacerts_get()]
+      rescue
+        _ -> castore_trust()
+      end
+
+    [
+      verify: :verify_peer,
+      customize_hostname_check: [match_fun: :public_key.pkix_verify_hostname_match_fun(:https)]
+    ] ++ trust
+  end
+
+  defp castore_trust do
+    if Code.ensure_loaded?(CAStore) do
+      [cacertfile: apply(CAStore, :file_path, [])]
+    else
+      raise ArgumentError,
+            "This system has no trusted certificate authorities to verify MongoDB's TLS certificate with. " <>
+              "Install the operating system's CA certificates, add `:castore` to the dependencies, " <>
+              "or set `ssl_opts:` on the application's `:mongodb` configuration."
     end
   end
 

@@ -221,5 +221,32 @@ defmodule Cratis.Arc.MongoDB.ConnectionResolutionTest do
       resolved = %ResolvedConnection{connection_string: "mongodb://host"}
       assert Connections.driver_options(options, resolved)[:type] == :single
     end
+
+    test "a TLS connection verifies the server against the system's authorities" do
+      options = Options.build(server: "mongodb://localhost", database: "app")
+
+      for string <- ["mongodb://host/db?tls=true", "mongodb://host/db?ssl=true"] do
+        driver = Connections.driver_options(options, %ResolvedConnection{connection_string: string})
+
+        assert driver[:ssl_opts][:verify] == :verify_peer
+        assert driver[:ssl_opts][:customize_hostname_check] != nil
+        assert driver[:ssl_opts][:cacerts] != nil or driver[:ssl_opts][:cacertfile] != nil
+      end
+    end
+
+    test "ssl_opts replace the default for a TLS connection" do
+      custom = [verify: :verify_peer, cacertfile: "/etc/mongo/ca.pem"]
+      options = Options.build(server: "mongodb://localhost", database: "app", ssl_opts: custom)
+      resolved = %ResolvedConnection{connection_string: "mongodb://host/db?tls=true"}
+
+      assert Connections.driver_options(options, resolved)[:ssl_opts] == custom
+    end
+
+    test "a connection without TLS gets no TLS options" do
+      options = Options.build(server: "mongodb://localhost", database: "app", ssl_opts: [verify: :verify_none])
+      resolved = %ResolvedConnection{connection_string: "mongodb://host/db"}
+
+      refute Keyword.has_key?(Connections.driver_options(options, resolved), :ssl_opts)
+    end
   end
 end

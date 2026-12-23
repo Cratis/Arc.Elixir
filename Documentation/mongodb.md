@@ -81,6 +81,7 @@ Change streams, which [observation](#observe-a-collection) needs, require a repl
 | `server_resolver` | the configured `server` | A module implementing `Cratis.Arc.MongoDB.ServerResolver` |
 | `connection_resolution` | none | Where to connect, and as whom, per tenant: [see below](#place-tenants-on-their-own-servers) |
 | `pool_size` | `5` | Connections per server and identity |
+| `ssl_opts` | system authorities | The `:ssl.connect/3` options of a TLS connection (`mongodb+srv://`, `tls=true`). Unset, the server's certificate is verified against the operating system's trusted authorities and its host name is checked. Set it for a private authority (`ssl_opts: [verify: :verify_peer, cacertfile: "/etc/mongo/ca.pem"]`); it replaces the default |
 | `tombstones` | `Cratis.Arc.MongoDB.Tombstones.Chronicle` | Where the read models a [rehearsal](#rehearsals) removed are recorded, a module implementing `Cratis.Arc.MongoDB.Tombstones` |
 
 ## Documents
