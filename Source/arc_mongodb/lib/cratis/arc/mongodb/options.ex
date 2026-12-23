@@ -39,6 +39,11 @@ defmodule Cratis.Arc.MongoDB.Options do
       binary comparison. A call overrides it with `collation:` (see `Cratis.Arc.MongoDB.find/3`); a lookup of
       one document by its id never uses it, so the `_id` index serves it
     * `:pool_size` - connections per server and identity; default `5`
+    * `:ssl_opts` - the options of `:ssl.connect/3` for a connection that uses TLS (a `mongodb+srv://` string, or
+      `tls=true`/`ssl=true`). Unset, the server's certificate is verified against the operating system's trusted
+      certificate authorities and its host name is checked, which is what `:verify_peer` needs (OTP 26 and later
+      refuse to connect without a trust store). Set it for a private authority: `ssl_opts: [verify: :verify_peer,
+      cacertfile: "/etc/mongo/ca.pem"]`. It replaces the default, it does not add to it
     * `:tombstones` - where the read models a rehearsal or branch removed are recorded, a module implementing
       `Cratis.Arc.MongoDB.Tombstones`; default `Cratis.Arc.MongoDB.Tombstones.Chronicle`
   """
@@ -55,6 +60,7 @@ defmodule Cratis.Arc.MongoDB.Options do
             cache_duration: 300,
             collation: %{locale: "en", strength: 2},
             pool_size: 5,
+            ssl_opts: nil,
             tombstones: Cratis.Arc.MongoDB.Tombstones.Chronicle
 
   @type t :: %__MODULE__{}
@@ -112,6 +118,7 @@ defmodule Cratis.Arc.MongoDB.Options do
       cache_duration: Keyword.get(resolution, :cache_duration, 300),
       collation: collation(raw),
       pool_size: raw[:pool_size] || 5,
+      ssl_opts: raw[:ssl_opts],
       tombstones: raw[:tombstones] || Cratis.Arc.MongoDB.Tombstones.Chronicle
     }
   end
