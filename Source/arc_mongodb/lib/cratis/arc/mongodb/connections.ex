@@ -243,6 +243,12 @@ defmodule Cratis.Arc.MongoDB.Connections do
 
     parsed = with_tls_options(parsed, options)
 
+    # The parse already put the password in a safe and left "*****" in its place. `Mongo.start_link/1` parses its options
+    # once more and hides a `:password` it finds, so the placeholder would replace the real password and every
+    # connection fail to authenticate. Without the placeholder the driver keeps the safe it was given.
+    parsed =
+      if Keyword.has_key?(parsed, :pw_safe), do: Keyword.delete(parsed, :password), else: parsed
+
     case resolved.identity do
       %{user_name: user, password: password} when is_binary(user) ->
         auth_source = parsed[:auth_source] || connection_database(resolved) || "admin"
