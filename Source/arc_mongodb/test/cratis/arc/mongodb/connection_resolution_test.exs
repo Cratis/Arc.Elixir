@@ -210,8 +210,19 @@ defmodule Cratis.Arc.MongoDB.ConnectionResolutionTest do
       driver = Connections.driver_options(options, resolved)
 
       assert driver[:username] == "u"
-      # The driver keeps the password from the connection string out of its options.
-      assert driver[:password] != nil
+      assert password_the_driver_connects_with(driver) == "p"
+    end
+
+    test "an identity's password is the one the driver connects with" do
+      options = Options.build(server: "mongodb://localhost", database: "app")
+
+      resolved = %ResolvedConnection{
+        connection_string: "mongodb://u:from-the-string@host/db",
+        identity: %{user_name: "ada", password: "from-the-identity"}
+      }
+
+      assert password_the_driver_connects_with(Connections.driver_options(options, resolved)) ==
+               "from-the-identity"
     end
 
     test "direct_connection makes the topology single" do
@@ -255,5 +266,14 @@ defmodule Cratis.Arc.MongoDB.ConnectionResolutionTest do
 
       refute Keyword.has_key?(Connections.driver_options(options, resolved), :ssl_opts)
     end
+  end
+
+  # `Mongo.start_link/1` parses its options again, and that hides any `:password` it finds, so what the connections
+  # authenticate with is what the options say after that second pass.
+  defp password_the_driver_connects_with(driver_options) do
+    driver_options
+    |> Mongo.UrlParser.parse_url()
+    |> Keyword.fetch!(:pw_safe)
+    |> Mongo.PasswordSafe.get_password()
   end
 end

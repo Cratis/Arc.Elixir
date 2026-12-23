@@ -43,6 +43,10 @@
 
 - **Event model explorer.** `/.cratis/event-model`, the same address and routes as the C# Arc, draws your commands, events, read models and reactions as an event model, with the Screenplay source beside it. Add `compilers: Mix.compilers() ++ [:arc_event_model]` and `arc: [application: MyApp.Arc]`: the model is generated while you compile and embedded in your application's `priv`, and the explorer ships inside the package. It is served with `event_model: true`, and `introspection` decides who may read it. See [Event model](Documentation/event-model.md).
 
+### Fixed
+
+- **A MongoDB connection string with credentials authenticates.** `cratis_arc_mongodb` parsed the connection string and then handed the parsed options to `Mongo.start_link/1`, which parses them again and hides the `"*****"` placeholder it finds as the password, so every connection failed with `auth failed ... bad auth`. The placeholder is left out, and the driver keeps the password it was given.
+
 ### Changed
 
 - **TLS to MongoDB verifies the server.** `cratis_arc_mongodb` gives the driver `ssl_opts` for a TLS connection (`mongodb+srv://`, `tls=true`): the operating system's trusted authorities and a host name check, or `CAStore`'s when the system has none. Before, the driver passed no trust store and OTP 26 and later refused to connect to Atlas (`{:options, :incompatible, [verify: :verify_peer, cacerts: :undefined]}`). The new `ssl_opts:` option on the `:mongodb` configuration replaces the default, for a private authority.
