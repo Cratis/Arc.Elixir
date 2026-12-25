@@ -91,6 +91,197 @@ defmodule Cratis.Arc.MongoDB.ReadModelWritesTest do
     assert findings(dir, body) == [delete_many: "Order"]
   end
 
+  for {kind, block} <- [
+        {"if", "if active?, do: (BODY)"},
+        {"unless", "unless active?, do: (BODY)"},
+        {"Kernel.if", "Kernel.if active?, do: (BODY)"},
+        {"Kernel.unless", "Kernel.unless active?, do: (BODY)"},
+        {"Elixir.Kernel.if", "Elixir.Kernel.if active?, do: (BODY)"},
+        {"case", "case active? do true -> (BODY); false -> :ok end"},
+        {"cond", "cond do active? -> (BODY); true -> :ok end"},
+        {"with", "with true <- active? do BODY end"},
+        {"fn", "fn -> BODY end"},
+        {"try", "try do BODY after :ok end"}
+      ] do
+    test "keeps the outer scope after rebinding in #{kind}", %{tmp_dir: dir} do
+      block = String.replace(unquote(block), "BODY", "scope = :noop; MongoDB.delete(scope, 1)")
+
+      body = """
+      defmodule Shop.Commands do
+        alias Cratis.Arc.MongoDB
+
+        def clear(ctx, active?) do
+          scope = MongoDB.collection(ctx, Shop.Order)
+          #{block}
+          MongoDB.delete_many(scope)
+        end
+      end
+      """
+
+      assert findings(dir, body) == [delete_many: "Order"]
+    end
+  end
+
+  test "with qualifier bindings reach the do block but not else or following expressions", %{
+    tmp_dir: dir
+  } do
+    body = """
+    defmodule Shop.Commands do
+      alias Cratis.Arc.MongoDB
+
+      def clear(ctx, active?) do
+        scope = MongoDB.collection(ctx, Shop.Order)
+
+        with scope = MongoDB.collection(ctx, Shop.Customer),
+             true <- (scope = MongoDB.collection(ctx, Shop.Note); MongoDB.delete_many(scope); active?) do
+          MongoDB.delete(scope, 1)
+        else
+          false -> MongoDB.update(scope, 1, %{"$set" => %{active: false}})
+        end
+
+        MongoDB.delete_many(scope)
+      end
+    end
+    """
+
+    assert findings(dir, body) == [delete: "Customer", update: "Order", delete_many: "Order"]
+  end
+
+  for {kind, generator} <- [{"enumerable", "id <- INPUT"}, {"bitstring", "<<id <- INPUT>>"}] do
+    test "for filters keep their bindings inside the #{kind} comprehension", %{tmp_dir: dir} do
+      input = "(scope = MongoDB.collection(ctx, Shop.Note); MongoDB.delete_many(scope); ids)"
+      generator = String.replace(unquote(generator), "INPUT", input)
+
+      body = """
+      defmodule Shop.Commands do
+        alias Cratis.Arc.MongoDB
+
+        def clear(ctx, ids) do
+          scope = MongoDB.collection(ctx, Shop.Order)
+
+          for #{generator},
+              MongoDB.delete(scope, id),
+              scope = MongoDB.collection(ctx, Shop.Customer) do
+            MongoDB.delete(scope, id)
+          end
+
+          MongoDB.delete_many(scope)
+        end
+      end
+      """
+
+      assert findings(dir, body) == [delete: "Order", delete: "Customer", delete_many: "Order"]
+    end
+  end
+
+  for {kind, ending} <- [
+        {"inline into and uniq",
+         "into: (MongoDB.delete_many(scope); []), uniq: true, do: MongoDB.delete(scope, id)"},
+        {"block into and uniq",
+         "into: (MongoDB.delete_many(scope); []), uniq: true do MongoDB.delete(scope, id) end"},
+        {"reduce",
+         "reduce: (MongoDB.delete_many(scope); 0) do count -> MongoDB.delete(scope, id); count + 1 end"}
+      ] do
+    test "for evaluates #{kind} options before its qualifiers", %{tmp_dir: dir} do
+      body = """
+      defmodule Shop.Commands do
+        alias Cratis.Arc.MongoDB
+
+        def clear(ctx, ids) do
+          scope = MongoDB.collection(ctx, Shop.Order)
+
+          for id <- ids, scope = MongoDB.collection(ctx, Shop.Customer),
+              #{unquote(ending)}
+
+          MongoDB.delete_many(scope)
+        end
+      end
+      """
+
+      assert findings(dir, body) == [
+               delete_many: "Order",
+               delete: "Customer",
+               delete_many: "Order"
+             ]
+    end
+  end
+
+  for op <- ~w(&& || and or), form <- [:infix, :qualified] do
+    test "#{form} #{op} keeps only the left side's bindings", %{tmp_dir: dir} do
+      left = "(scope = MongoDB.collection(ctx, Shop.Order); active?)"
+
+      right = """
+      (
+        MongoDB.delete(scope, 1)
+        scope = MongoDB.collection(ctx, Shop.Customer)
+        MongoDB.update(scope, 1, %{"$set" => %{active: false}})
+        true
+      )
+      """
+
+      expression =
+        case unquote(form) do
+          :infix -> "#{left} #{unquote(op)} #{right}"
+          :qualified -> "Kernel.#{unquote(op)}(#{left}, #{right})"
+        end
+
+      body = """
+      defmodule Shop.Commands do
+        alias Cratis.Arc.MongoDB
+
+        def clear(ctx, active?) do
+          scope = MongoDB.collection(ctx, Shop.Note)
+          MongoDB.delete_many(scope)
+          #{expression}
+          MongoDB.delete_many(scope)
+        end
+      end
+      """
+
+      assert findings(dir, body) == [delete: "Order", update: "Customer", delete_many: "Order"]
+    end
+  end
+
+  test "a rebinding in a case clause does not affect its siblings", %{tmp_dir: dir} do
+    body = """
+    defmodule Shop.Commands do
+      alias Cratis.Arc.MongoDB
+
+      def clear(ctx, customers?) do
+        scope = MongoDB.collection(ctx, Shop.Order)
+
+        case customers? do
+          true ->
+            scope = MongoDB.collection(ctx, Shop.Customer)
+            MongoDB.delete(scope, 1)
+
+          false ->
+            MongoDB.delete_many(scope)
+        end
+      end
+    end
+    """
+
+    assert findings(dir, body) == [delete: "Customer", delete_many: "Order"]
+  end
+
+  test "a rebinding in keyword data still affects the next expression", %{tmp_dir: dir} do
+    body = """
+    defmodule Shop.Commands do
+      alias Cratis.Arc.MongoDB
+
+      def clear(ctx) do
+        scope = MongoDB.collection(ctx, Shop.Order)
+        MongoDB.delete(scope, 1)
+        _options = [do: scope = :noop]
+        MongoDB.delete_many(scope)
+      end
+    end
+    """
+
+    assert findings(dir, body) == [delete: "Order"]
+  end
+
   test "follows a piped scope", %{tmp_dir: dir} do
     body = """
     defmodule Shop.Commands do

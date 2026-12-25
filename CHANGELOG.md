@@ -46,6 +46,8 @@
 ### Fixed
 
 - **A MongoDB connection string with credentials authenticates.** `cratis_arc_mongodb` parsed the connection string and then handed the parsed options to `Mongo.start_link/1`, which parses them again and hides the `"*****"` placeholder it finds as the password, so every connection failed with `auth failed ... bad auth`. The placeholder is left out, and the driver keeps the password it was given.
+- **Malformed principal roles are refused instead of raising.** `Cratis.Arc.Principal.in_any_role?/2` counts roles that are `nil`, not a list, or hold anything but strings as no roles, so a command or query that requires a role answers forbidden rather than an error. Rehearsal selection uses the same check. (#113)
+- **The read model writes check follows block scope.** A variable rebound inside an `if`, `case`, `with`, `for`, `fn` or similar block no longer hides a write to a read model collection after the block. (#113)
 
 ### Changed
 

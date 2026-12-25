@@ -212,15 +212,10 @@ defmodule Cratis.Arc.Switching do
     end
   end
 
-  defp holds_rehearsal_role?(%Principal{roles: caller_roles}, required) do
-    binary_role_list?(caller_roles) and Enum.any?(caller_roles, &(&1 in required))
-  end
+  defp holds_rehearsal_role?(%Principal{} = principal, required),
+    do: Principal.in_any_role?(principal, required)
 
   defp holds_rehearsal_role?(_principal, _required), do: false
-
-  defp binary_role_list?([]), do: true
-  defp binary_role_list?([role | rest]) when is_binary(role), do: binary_role_list?(rest)
-  defp binary_role_list?(_other), do: false
 
   defp policy_access(app, caller, rehearsal) do
     options(app)[:policy].access_to(caller, rehearsal)

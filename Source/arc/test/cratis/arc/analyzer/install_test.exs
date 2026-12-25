@@ -21,7 +21,11 @@ defmodule Cratis.Arc.Analyzer.InstallTest do
   """
 
   defp project(mix, files) do
-    igniter = test_project(files: files)
+    # Igniter's test globs match absolute paths and skip files under dot-directories like .worktrees.
+    igniter =
+      Enum.reduce(Map.keys(files), test_project(files: files), fn path, igniter ->
+        Igniter.include_existing_file(igniter, path)
+      end)
 
     if mix,
       do: Igniter.update_file(igniter, "mix.exs", &Rewrite.Source.update(&1, :content, mix)),
